@@ -18,6 +18,7 @@ import {
   getHouseholdByChatId,
   latestBalance,
   listCustomCategories,
+  listEdits,
   loadMonthlySummary,
   getPlan,
   getPlanReminder,
@@ -324,6 +325,105 @@ describe("bot flow", () => {
     expect((await getReminder(handle.db, reminder.id))?.status).toBe("done");
     expect(calls.filter((c) => c.method === "editMessageText")).toHaveLength(0);
     expect(calls.filter((c) => c.method === "answerCallbackQuery").at(-1)?.payload.text).toContain("уже нет");
+  });
+
+  it("moves a reminder to a day picked in the calendar and keeps its time", async () => {
+    const tz = "Asia/Tashkent";
+    const now = DateTime.now().setZone(tz);
+    const day = now.plus({ days: 2 }).set({ hour: 15, minute: 30, second: 0, millisecond: 0 });
+    mockExtraction([item({ kind: "reminder", note: "отдать Вове", dueAt: day.toJSDate(), timeSpecified: true })]);
+    await sendText(bot, "напомни послезавтра в 15:30 отдать Вове");
+    const markup = JSON.stringify(lastSent().payload.reply_markup);
+    const reminder = (await listOpenReminders(handle.db, 1)).find((r) => r.title === "отдать Вове")!;
+    // Both buttons even though the time was named.
+    expect(markup).toContain(`rem:date:${reminder.id}`);
+    expect(markup).toContain(`rem:time:${reminder.id}`);
+
+    await press(bot, `rem:date:${reminder.id}`, reminder.botMessageId!, "x");
+    const picker = calls.filter((c) => c.method === "editMessageText").at(-1)!;
+    expect(picker.payload.text).toContain("Выбери дату");
+    const grid = JSON.stringify(picker.payload.reply_markup);
+    expect(grid).toContain(`rem:date:${reminder.id}:${day.toISODate()}`);
+    expect(grid).toContain(`•${day.day}•`);
+    expect(grid).toContain(`rem:back:${reminder.id}`);
+    expect(grid).toContain(`rem:date:${reminder.id}:${day.plus({ months: 1 }).toFormat("yyyy-LL")}`);
+    if (now.day > 1) expect(grid).not.toContain(`rem:date:${reminder.id}:${now.minus({ days: 1 }).toISODate()}`);
+
+    const target = now.plus({ days: 9 });
+    await press(bot, `rem:date:${reminder.id}:${target.toISODate()}`, reminder.botMessageId!, "x");
+    const moved = DateTime.fromJSDate((await getReminder(handle.db, reminder.id))!.dueAt).setZone(tz);
+    expect(moved.toISODate()).toBe(target.toISODate());
+    expect(moved.toFormat("HH:mm")).toBe("15:30");
+    const final = calls.filter((c) => c.method === "editMessageText").at(-1)!;
+    expect(final.payload.text).toContain("15:30");
+    expect(JSON.stringify(final.payload.reply_markup)).toContain(`rem:date:${reminder.id}`);
+    expect((await listEdits(handle.db, "reminder", reminder.id)).at(-1)?.after).toHaveProperty("dueAt");
+  });
+
+  it("pages the calendar, ignores past days and goes back to the confirmation", async () => {
+    const tz = "Asia/Tashkent";
+    const now = DateTime.now().setZone(tz);
+    mockExtraction([item({ kind: "reminder", note: "купить билеты", dueAt: now.plus({ days: 1 }).toJSDate(), timeSpecified: false })]);
+    await sendText(bot, "напомни завтра купить билеты");
+    const reminder = (await listOpenReminders(handle.db, 1)).find((r) => r.title === "купить билеты")!;
+
+    const nextMonth = now.plus({ months: 1 }).startOf("month");
+    await press(bot, `rem:date:${reminder.id}:${nextMonth.toFormat("yyyy-LL")}`, reminder.botMessageId!, "x");
+    const page = JSON.stringify(calls.filter((c) => c.method === "editMessageText").at(-1)!.payload.reply_markup);
+    expect(page).toContain(`rem:date:${reminder.id}:${nextMonth.toISODate()}`);
+    expect(page).toContain(`rem:date:${reminder.id}:${now.toFormat("yyyy-LL")}`); // ◀ back to this month
+
+    // A month in the past opens this month instead.
+    await press(bot, `rem:date:${reminder.id}:2020-01`, reminder.botMessageId!, "x");
+    const clamped = JSON.stringify(calls.filter((c) => c.method === "editMessageText").at(-1)!.payload.reply_markup);
+    expect(clamped).toContain(`rem:date:${reminder.id}:${now.endOf("month").toISODate()}`);
+
+    for (const bad of [now.minus({ days: 1 }).toISODate(), "2026-13-40", "x"]) {
+      await press(bot, `rem:date:${reminder.id}:${bad}`, reminder.botMessageId!, "x");
+      expect((await getReminder(handle.db, reminder.id))!.dueAt).toEqual(reminder.dueAt);
+    }
+
+    // A default-time reminder keeps the household hour and its "default" hint after a new date.
+    const target = now.plus({ days: 4 });
+    await press(bot, `rem:date:${reminder.id}:${target.toISODate()}`, reminder.botMessageId!, "x");
+    const moved = (await getReminder(handle.db, reminder.id))!;
+    expect(DateTime.fromJSDate(moved.dueAt).setZone(tz).toFormat("yyyy-LL-dd HH:mm")).toBe(`${target.toISODate()} 09:00`);
+    expect(moved.defaultTime).toBe(true);
+    expect(calls.filter((c) => c.method === "editMessageText").at(-1)!.payload.text).toContain("по умолчанию");
+
+    await press(bot, `rem:date:${reminder.id}`, reminder.botMessageId!, "x");
+    await press(bot, `rem:back:${reminder.id}`, reminder.botMessageId!, "x");
+    const back = calls.filter((c) => c.method === "editMessageText").at(-1)!;
+    expect(back.payload.text).toContain("купить билеты");
+    expect(JSON.stringify(back.payload.reply_markup)).toContain(`rem:del:${reminder.id}`);
+    expect((await getReminder(handle.db, reminder.id))!.dueAt).toEqual(moved.dueAt);
+  });
+
+  it("asks for a later hour when today is picked after the reminder's time has passed", async () => {
+    const tz = "Asia/Tashkent";
+    const now = DateTime.now().setZone(tz);
+    const midnight = now.plus({ days: 1 }).startOf("day");
+    mockExtraction([item({ kind: "reminder", note: "позвонить в банк", dueAt: midnight.toJSDate(), timeSpecified: true })]);
+    await sendText(bot, "напомни завтра в 00:00 позвонить в банк");
+    const reminder = (await listOpenReminders(handle.db, 1)).find((r) => r.title === "позвонить в банк")!;
+
+    const today = now.toISODate()!;
+    await press(bot, `rem:date:${reminder.id}:${today}`, reminder.botMessageId!, "x");
+    expect((await getReminder(handle.db, reminder.id))!.dueAt).toEqual(reminder.dueAt);
+    const picker = calls.filter((c) => c.method === "editMessageText").at(-1)!;
+    expect(picker.payload.text).toContain("Выбери время");
+    const buttons = (picker.payload.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard.flat();
+    const first = buttons[0]!.callback_data;
+    expect(first).toMatch(new RegExp(`^rem:time:${reminder.id}:\\d+:${today}$`));
+    expect(buttons.at(-1)!.callback_data).toBe(`rem:date:${reminder.id}`);
+
+    await press(bot, first, reminder.botMessageId!, "x");
+    const hour = Number(first.split(":")[3]);
+    const moved = DateTime.fromJSDate((await getReminder(handle.db, reminder.id))!.dueAt).setZone(tz);
+    expect(moved.hour).toBe(hour);
+    expect(moved > now).toBe(true);
+    // Late in the evening no picker hour is left today, and the hour rolls over to tomorrow.
+    if (now.hour < 22) expect(moved.toISODate()).toBe(today);
   });
 
   it("changes the default reminder hour from settings and moves scheduled payment reminders", async () => {

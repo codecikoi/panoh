@@ -694,7 +694,7 @@ async function handleReminder(ctx: BotContext, item: ExtractedItem, meta: ApplyM
   });
   const sent = await ctx.reply(
     R.reminderText(scope, reminder, { defaultTime }) + R.similarLine(scope, similar.map((r) => R.reminderLine(scope, r))),
-    replyOpts(meta, { reply_markup: R.reminderKeyboard(scope, reminder, { offerTime: defaultTime }) }),
+    replyOpts(meta, { reply_markup: R.reminderKeyboard(scope, reminder) }),
   );
   await updateReminder(ctx.deps.db, reminder.id, { botMessageId: sent.message_id });
   return true;
@@ -1202,7 +1202,7 @@ async function applyChanges(ctx: BotContext, target: ReplyTarget, item: Extracte
       scope,
       row.botMessageId,
       R.reminderText(scope, updated, { defaultTime }),
-      R.reminderKeyboard(scope, updated, { offerTime: defaultTime }),
+      R.reminderKeyboard(scope, updated),
       place,
     );
     return true;

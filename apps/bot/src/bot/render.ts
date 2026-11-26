@@ -148,10 +148,73 @@ export function reminderText(scope: Scope, reminder: Reminder, options: { defaul
   });
 }
 
-export function reminderKeyboard(scope: Scope, reminder: Reminder, options: { offerTime?: boolean } = {}): InlineKeyboard {
-  const kb = new InlineKeyboard();
-  if (options.offerTime) kb.text(t(scope.locale, "btn.change_time"), `rem:time:${reminder.id}`);
-  return kb.text(t(scope.locale, "btn.cancel"), `rem:del:${reminder.id}`);
+/** [🗓 Изменить дату] [🕒 Изменить время] / [🗑 Отменить] under every one-off reminder confirmation. */
+export function reminderKeyboard(scope: Scope, reminder: Reminder): InlineKeyboard {
+  return new InlineKeyboard()
+    .text(t(scope.locale, "btn.change_date"), `rem:date:${reminder.id}`)
+    .text(t(scope.locale, "btn.change_time"), `rem:time:${reminder.id}`)
+    .row()
+    .text(t(scope.locale, "btn.cancel"), `rem:del:${reminder.id}`);
+}
+
+/** Callback data of buttons that do nothing (calendar headers, blanks, past days). */
+export const NOOP = "noop";
+/** How far ahead the date picker lets you page. */
+export const PICKER_MONTHS_AHEAD = 24;
+/** Locales whose short weekday names do not fit seven to a row («الاثنين», «niedz.»): one-letter names instead. */
+const NARROW_WEEKDAYS = new Set(["ar", "fa", "he", "bn", "ky", "pl"]);
+
+/** "Ноябрь 2026 г.", "2026年11月": Gregorian with Latin digits, like the day numbers under it (fa and th default to other calendars). */
+function calendarTitle(month: DateTime, locale: string): string {
+  const text = month.setLocale(locale).reconfigure({ outputCalendar: "gregory", numberingSystem: "latn" }).toLocaleString({ month: "long", year: "numeric" });
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * Month grid, Monday to Sunday. A day sends `${prefix}:YYYY-MM-DD`, the arrows send `${prefix}:YYYY-MM`.
+ * Weeks that are wholly before `today` are left out, past days of the current week show "·" and do nothing;
+ * `selected` is marked •5•.
+ */
+export function datePickerKeyboard(
+  scope: Scope,
+  prefix: string,
+  month: DateTime,
+  today: DateTime,
+  options: { selected?: DateTime; back?: string } = {},
+): InlineKeyboard {
+  const first = month.startOf("month");
+  const firstAllowed = today.startOf("month");
+  const lastAllowed = firstAllowed.plus({ months: PICKER_MONTHS_AHEAD });
+  const prev = first.minus({ months: 1 });
+  const next = first.plus({ months: 1 });
+  const rows: [string, string][][] = [
+    [
+      prev >= firstAllowed ? ["◀", `${prefix}:${prev.toFormat("yyyy-LL")}`] : [" ", NOOP],
+      [calendarTitle(first, scope.locale), NOOP],
+      next <= lastAllowed ? ["▶", `${prefix}:${next.toFormat("yyyy-LL")}`] : [" ", NOOP],
+    ],
+    Info.weekdays(NARROW_WEEKDAYS.has(scope.locale) ? "narrow" : "short", { locale: scope.locale }).map((name) => [name, NOOP]),
+  ];
+  const blank = (): [string, string] => [" ", NOOP];
+  let week: [string, string][] = Array.from({ length: first.weekday - 1 }, blank);
+  let open = false; // the week has a day that can still be picked
+  const start = today.startOf("day");
+  const close = () => {
+    if (open) rows.push([...week, ...Array.from({ length: 7 - week.length }, blank)]);
+    week = [];
+    open = false;
+  };
+  for (let day = first; day.hasSame(first, "month"); day = day.plus({ days: 1 })) {
+    if (day < start) week.push(["·", NOOP]);
+    else {
+      week.push([options.selected?.hasSame(day, "day") ? `•${day.day}•` : String(day.day), `${prefix}:${day.toISODate()}`]);
+      open = true;
+    }
+    if (week.length === 7) close();
+  }
+  if (week.length) close();
+  if (options.back) rows.push([[t(scope.locale, "btn.back"), options.back]]);
+  return InlineKeyboard.from(rows.map((row) => row.map(([text, data]) => InlineKeyboard.text(text, data))));
 }
 
 function hhmm(hour: number, minute: number): string {
@@ -212,14 +275,23 @@ export function formatHour(hour: number): string {
   return `${String(hour).padStart(2, "0")}:00`;
 }
 
-/** Keyboard of whole hours; each button sends `${callbackPrefix}:${hour}`. */
-export function hourPickerKeyboard(callbackPrefix: string): InlineKeyboard {
-  const kb = new InlineKeyboard();
-  PICKER_HOURS.forEach((hour, i) => {
-    kb.text(formatHour(hour), `${callbackPrefix}:${hour}`);
-    if (i % 4 === 3) kb.row();
-  });
-  return kb;
+/**
+ * Keyboard of whole hours; each button sends `${callbackPrefix}:${hour}` (plus `:${suffix}` when given).
+ * `after` hides the hours up to and including it (all are shown if none would be left).
+ */
+export function hourPickerKeyboard(
+  callbackPrefix: string,
+  options: { after?: number; suffix?: string; back?: { text: string; data: string } } = {},
+): InlineKeyboard {
+  const later = PICKER_HOURS.filter((hour) => options.after === undefined || hour > options.after);
+  const hours = later.length ? later : PICKER_HOURS;
+  const tail = options.suffix ? `:${options.suffix}` : "";
+  const rows = [];
+  for (let i = 0; i < hours.length; i += 4) {
+    rows.push(hours.slice(i, i + 4).map((hour) => InlineKeyboard.text(formatHour(hour), `${callbackPrefix}:${hour}${tail}`)));
+  }
+  if (options.back) rows.push([InlineKeyboard.text(options.back.text, options.back.data)]);
+  return InlineKeyboard.from(rows);
 }
 
 export function recurringText(scope: Scope, rp: RecurringPayment): string {

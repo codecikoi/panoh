@@ -7,6 +7,7 @@ import {
   currentMonthKey,
   customCategoryId,
   deleteBalance,
+  diffFields,
   getBalance,
   loadCategoryLookup,
   removeAlert,
@@ -30,6 +31,7 @@ import {
   isValidTimezone,
   languageName,
   log,
+  logEdit,
   markReminderDone,
   rescheduleDefaultHour,
   rescheduleSeries,
@@ -119,22 +121,68 @@ export function registerCallbacks(bot: Bot<BotContext>): void {
           await edit(list.text, list.keyboard);
           return answer(toast || undefined);
         }
-        if (action === "time") {
+        if (action === "time" || action === "date" || action === "back") {
           if (reminder.status === "done" || reminder.status === "cancelled") return answer(t(scope.locale, "hint.not_found"));
-          if (rest[1] === undefined) {
-            await edit(t(scope.locale, "hint.pick_time", { title: escapeHtml(reminder.title) }), R.hourPickerKeyboard(`rem:time:${id}`));
+          const now = DateTime.now().setZone(scope.tz);
+          const due = DateTime.fromJSDate(reminder.dueAt).setZone(scope.tz);
+          const title = escapeHtml(reminder.title);
+          const confirmation = (row: typeof reminder) =>
+            edit(R.reminderText(scope, row, { defaultTime: row.defaultTime }), R.reminderKeyboard(scope, row));
+          const move = async (dueAt: DateTime, defaultTime: boolean) => {
+            const next = { dueAt: dueAt.toJSDate(), defaultTime };
+            const diff = diffFields(reminder, next);
+            const updated = await updateReminder(db, id, { ...next, status: "scheduled" });
+            if (!updated) return answer(t(scope.locale, "hint.not_found"));
+            if (diff) await logEdit(db, scope.household.id, "reminder", id, diff);
+            await confirmation(updated);
+            return answer(t(scope.locale, "confirm.done"));
+          };
+
+          if (action === "back") {
+            await confirmation(reminder);
             return answer();
           }
-          if (!/^\d{1,2}$/.test(rest[1]) || Number(rest[1]) > 23) return answer();
-          const hour = Number(rest[1]);
-          const now = DateTime.now().setZone(scope.tz);
-          let due = DateTime.fromJSDate(reminder.dueAt).setZone(scope.tz).set({ hour, minute: 0, second: 0, millisecond: 0 });
-          // A stale date (already fired) moves to the next occurrence of that hour instead of the past.
-          if (due <= now) due = now.set({ hour, minute: 0, second: 0, millisecond: 0 });
-          if (due <= now) due = due.plus({ days: 1 });
-          const updated = await updateReminder(db, id, { dueAt: due.toJSDate(), defaultTime: false, status: "scheduled" });
-          if (updated) await edit(R.reminderText(scope, updated), R.reminderKeyboard(scope, updated));
-          return answer(t(scope.locale, "confirm.done"));
+
+          if (action === "time") {
+            if (rest[1] === undefined) {
+              const back = { text: t(scope.locale, "btn.back"), data: `rem:back:${id}` };
+              await edit(t(scope.locale, "hint.pick_time", { title }), R.hourPickerKeyboard(`rem:time:${id}`, { back }));
+              return answer();
+            }
+            if (!/^\d{1,2}$/.test(rest[1]) || Number(rest[1]) > 23) return answer();
+            // A day picked in the calendar rides along when it needed a later hour (today, past the old time).
+            const day = rest[2] === undefined ? due : DateTime.fromISO(rest[2], { zone: scope.tz });
+            if (rest[2] !== undefined && (!/^\d{4}-\d{2}-\d{2}$/.test(rest[2]) || !day.isValid)) return answer();
+            const hour = Number(rest[1]);
+            let next = day.set({ hour, minute: 0, second: 0, millisecond: 0 });
+            // A stale date (already fired) moves to the next occurrence of that hour instead of the past.
+            if (next <= now) next = now.set({ hour, minute: 0, second: 0, millisecond: 0 });
+            if (next <= now) next = next.plus({ days: 1 });
+            return move(next, false);
+          }
+
+          // date: no argument or YYYY-MM shows the calendar, YYYY-MM-DD moves the reminder there.
+          const arg = rest[1];
+          if (arg === undefined || /^\d{4}-\d{2}$/.test(arg)) {
+            let month = arg === undefined ? (due > now ? due : now) : DateTime.fromISO(`${arg}-01`, { zone: scope.tz });
+            if (!month.isValid) return answer();
+            if (month < now.startOf("month")) month = now;
+            const keyboard = R.datePickerKeyboard(scope, `rem:date:${id}`, month, now, { selected: due, back: `rem:back:${id}` });
+            await edit(t(scope.locale, "hint.pick_date", { title }), keyboard);
+            return answer();
+          }
+          const day = /^\d{4}-\d{2}-\d{2}$/.test(arg) ? DateTime.fromISO(arg, { zone: scope.tz }) : null;
+          if (!day?.isValid || day < now.startOf("day")) return answer();
+          // Same time of day as before; the household hour while the time is still the default.
+          const time = reminder.defaultTime ? { hour: scope.household.reminderHour, minute: 0 } : { hour: due.hour, minute: due.minute };
+          const next = day.set({ ...time, second: 0, millisecond: 0 });
+          if (next <= now) {
+            // Today, but that time has already passed: pick a later hour for today.
+            const back = { text: t(scope.locale, "btn.back"), data: `rem:date:${id}` };
+            await edit(t(scope.locale, "hint.pick_time", { title }), R.hourPickerKeyboard(`rem:time:${id}`, { after: now.hour, suffix: arg, back }));
+            return answer();
+          }
+          return move(next, reminder.defaultTime);
         }
         if (action === "snz") {
           const minutes = Number(rest[1]) || 60;
