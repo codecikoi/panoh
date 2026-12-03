@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { anthropic } from "./client.js";
+import type { AiUsage } from "./pricing.js";
 import { env } from "../config.js";
 import { log } from "../logger.js";
 import type { MonthlySummary } from "../services/summary.js";
@@ -22,7 +23,8 @@ Write in the language given by "locale". Tone: warm, concise, friendly, like a s
 - mood: "good" if spending is under control, "warning" if expenses exceed income, the forecast shows a shortfall, a limit is exceeded or a category jumped a lot, otherwise "neutral".
 Plain text only, no markdown, no HTML.`;
 
-export async function generateInsights(summary: MonthlySummary, locale: string): Promise<Insights | null> {
+/** `onUsage` hears the tokens of every answered call, refusals included: they are billed too. */
+export async function generateInsights(summary: MonthlySummary, locale: string, onUsage?: (usage: AiUsage) => void): Promise<Insights | null> {
   // Who spent what stays between the family: the model gets the numbers without the per-person split.
   const { byPerson: _byPerson, ...shared } = summary;
   const payload = JSON.stringify(shared);
@@ -35,6 +37,13 @@ export async function generateInsights(summary: MonthlySummary, locale: string):
       system: [{ type: "text", text: INSIGHTS_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content: `locale: ${locale}\n\nSummary JSON:\n${payload}` }],
       output_config: { effort: "medium", format: betaZodOutputFormat(InsightsSchema) },
+    });
+    onUsage?.({
+      model: response.model,
+      input: response.usage.input_tokens,
+      output: response.usage.output_tokens,
+      cacheRead: response.usage.cache_read_input_tokens ?? 0,
+      cacheWrite: response.usage.cache_creation_input_tokens ?? 0,
     });
     if (response.stop_reason === "refusal") {
       log.warn("insights: refusal", { category: response.stop_details?.category ?? null });

@@ -36,6 +36,7 @@ export type {
 } from "./db/schema.js";
 export * from "./ai/extract.js";
 export * from "./ai/insights.js";
+export * from "./ai/pricing.js";
 export * from "./services/households.js";
 export * from "./services/transactions.js";
 export * from "./services/items.js";
@@ -53,4 +54,5 @@ export * from "./services/categories.js";
 export * from "./services/balance.js";
 export * from "./services/report.js";
 export * from "./services/stats.js";
+export * from "./services/aiUsage.js";
 export * from "./telegram/initData.js";

@@ -3,6 +3,8 @@ import type { Db } from "../db/client.js";
 import { insightsCache, type Household } from "../db/schema.js";
 import { generateInsights, type Insights } from "../ai/insights.js";
 import type { MonthlySummary } from "./summary.js";
+import type { AiUsage } from "../ai/pricing.js";
+import { recordAiUsage } from "./aiUsage.js";
 
 const CURRENT_MONTH_TTL_MS = 6 * 3600 * 1000;
 const PAST_MONTH_TTL_MS = 30 * 24 * 3600 * 1000;
@@ -23,7 +25,9 @@ export async function getInsights(db: Db, household: Household, summary: Monthly
       if (payload.recordCount === summary.recordCount || !summary.isCurrentMonth) return payload;
     }
   }
-  const insights = await generateInsights(summary, locale);
+  const spent: AiUsage[] = [];
+  const insights = await generateInsights(summary, locale, (usage) => spent.push(usage));
+  for (const usage of spent) await recordAiUsage(db, household.id, "insights", usage);
   if (!insights) return null;
   await db
     .insert(insightsCache)

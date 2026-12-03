@@ -8,6 +8,7 @@ import {
   env,
   keywordForms,
   loadBalance,
+  loadAiSpend,
   loadPlatformStats,
   loadMonthlySummary,
   parsePeriod,
@@ -135,7 +136,15 @@ export function registerCommands(bot: Bot<BotContext>): void {
   bot.command("stats", async (ctx) => {
     const owner = env().OWNER_TELEGRAM_ID;
     if (!owner || ctx.from?.id !== owner || ctx.chat.type !== "private") return;
-    await ctx.reply(R.statsText(await loadPlatformStats(ctx.deps.db)));
+    const now = new Date();
+    const monthStart = `${now.toISOString().slice(0, 7)}-01`;
+    const from30 = new Date(now.getTime() - 29 * 86_400_000).toISOString().slice(0, 10);
+    const [stats, month, last30] = await Promise.all([
+      loadPlatformStats(ctx.deps.db, now),
+      loadAiSpend(ctx.deps.db, monthStart),
+      loadAiSpend(ctx.deps.db, from30),
+    ]);
+    await ctx.reply(R.statsText(stats, { monthStart, month, last30 }));
   });
 
   bot.command("name", async (ctx) => {

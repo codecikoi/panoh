@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { anthropic } from "./client.js";
+import type { AiUsage } from "./pricing.js";
 import { env } from "../config.js";
 import { log } from "../logger.js";
 import {
@@ -159,7 +160,7 @@ export interface ExtractionResult {
   language: string;
   items: ExtractedItem[];
   refused: boolean;
-  usage?: { input: number; output: number; cacheRead: number };
+  usage?: AiUsage;
 }
 
 export const EXTRACT_SYSTEM_PROMPT = `You are the parsing engine of a family finance assistant that lives in a Telegram chat.
@@ -382,10 +383,12 @@ export async function extractItems(ctx: ExtractionContext): Promise<ExtractionRe
     output_config: { effort: "low", format: zodOutputFormat(RawExtraction) },
   });
 
-  const usage = {
+  const usage: AiUsage = {
+    model: response.model,
     input: response.usage.input_tokens,
     output: response.usage.output_tokens,
     cacheRead: response.usage.cache_read_input_tokens ?? 0,
+    cacheWrite: response.usage.cache_creation_input_tokens ?? 0,
   };
 
   if (response.stop_reason === "refusal") {

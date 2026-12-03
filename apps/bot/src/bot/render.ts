@@ -39,6 +39,7 @@ import {
   type MonthlySummary,
   type ReminderSeries,
   type RepeatRule,
+  type AiSpend,
   type PlatformStats,
   type RecurringPayment,
   type Reminder,
@@ -785,16 +786,52 @@ export function settingsKeyboard(scope: Scope): InlineKeyboard {
   return kb.text(t(scope.locale, scope.household.triggers.explicitOnly ? "settings.btn_listen_all" : "settings.btn_listen_explicit"), "set:listen");
 }
 
+/** Model spend for /stats: the month so far (UTC) and the last 30 days. */
+export interface AiStats {
+  monthStart: string;
+  month: AiSpend;
+  last30: AiSpend;
+}
+
 /** /stats for the owner: the one screen in Russian only, no family ever sees it. */
-export function statsText(s: PlatformStats): string {
-  return [
+export function statsText(s: PlatformStats, ai?: AiStats): string {
+  const lines = [
     "📈 <b>Статистика бота</b>",
     "",
     `👥 Пользователи: <b>${s.users}</b> · новых за 7 дней: ${s.newUsers}`,
     `🏠 Чаты: <b>${s.chats}</b> (групп ${s.groups}, личек ${s.privateChats}) · новых за 7 дней: ${s.newChats}`,
     `🔥 Активные чаты: <b>${s.active7d}</b> за 7 дней · ${s.active30d} за 30 дней`,
     `✍ Записи: <b>${s.records}</b> · за 7 дней: ${s.newRecords}`,
-  ].join("\n");
+  ];
+  if (ai) lines.push("", ...aiStatsLines(s, ai));
+  return lines.join("\n");
+}
+
+const AI_PURPOSE_LABEL: Record<string, string> = { extract: "разбор сообщений", insights: "советы к сводке" };
+
+function usd(value: number): string {
+  if (value === 0) return "$0";
+  return `$${value.toFixed(value >= 1 ? 2 : value >= 0.01 ? 3 : 4)}`;
+}
+
+function aiStatsLines(s: PlatformStats, ai: AiStats): string[] {
+  if (!ai.last30.calls) return ["🤖 <b>ИИ</b>: за 30 дней запросов нет"];
+  const since = DateTime.fromISO(ai.monthStart, { zone: "utc" }).setLocale("ru").toFormat("d MMMM");
+  const lines = [
+    "🤖 <b>ИИ</b> (по ценам API)",
+    `С ${since}: <b>${usd(ai.month.costUsd)}</b> · запросов ${ai.month.calls}`,
+    ...ai.month.byPurpose.map((p) => `· ${AI_PURPOSE_LABEL[p.purpose] ?? p.purpose}: ${usd(p.costUsd)} · ${p.calls}`),
+    `За 30 дней: <b>${usd(ai.last30.costUsd)}</b> · запросов ${ai.last30.calls}` +
+      (s.active30d ? ` · на активный чат ≈ ${usd(ai.last30.costUsd / s.active30d)}` : ""),
+  ];
+  if (ai.last30.cacheHitShare !== null) lines.push(`Кэш промпта: ${Math.round(ai.last30.cacheHitShare * 100)}% из кэша`);
+  if (ai.last30.unpricedCalls) lines.push(`⚠️ Без цены (модели нет в таблице цен): запросов ${ai.last30.unpricedCalls}`);
+  const top = ai.last30.households.filter((h) => h.costUsd > 0).slice(0, 5);
+  if (top.length) {
+    const names = top.map((h) => `#${h.householdId} ${h.title ? `«${escapeHtml(h.title)}»` : "личка"} ${usd(h.costUsd)}`);
+    lines.push(`Дороже всех за 30 дней: ${names.join(", ")}`);
+  }
+  return lines;
 }
 
 /** The built-in keywords this family turned off, with the way back; nothing when there are none. */

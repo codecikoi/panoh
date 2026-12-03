@@ -9,6 +9,7 @@ import {
   listRecurring,
   log,
   markProcessed,
+  recordAiUsage,
   t,
   type ExtractionResult,
 } from "@madat/core";
@@ -106,6 +107,7 @@ export function registerMessages(bot: Bot<BotContext>): void {
       items: result.items.map((i) => i.kind),
       usage: result.usage,
     });
+    if (result.usage) await recordAiUsage(ctx.deps.db, scope.household.id, "extract", result.usage);
     remember(chat.id, `${authorName}: ${trigger.cleaned}`);
 
     const outcome = await applyItems(ctx, result.items, {

@@ -417,6 +417,26 @@ export const insightsCache = pgTable(
   (t) => [primaryKey({ columns: [t.householdId, t.month, t.locale] })],
 );
 
+/** Model spend per family, UTC day, model and purpose: token counts only, nothing from the messages. */
+export const aiUsage = pgTable(
+  "ai_usage",
+  {
+    householdId: integer("household_id")
+      .notNull()
+      .references(() => households.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    model: text("model").notNull(),
+    /** "extract" (parsing a message) or "insights" (tips for a summary). */
+    purpose: text("purpose").notNull(),
+    calls: integer("calls").notNull().default(0),
+    inputTokens: bigint("input_tokens", { mode: "number" }).notNull().default(0),
+    outputTokens: bigint("output_tokens", { mode: "number" }).notNull().default(0),
+    cacheReadTokens: bigint("cache_read_tokens", { mode: "number" }).notNull().default(0),
+    cacheWriteTokens: bigint("cache_write_tokens", { mode: "number" }).notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.householdId, t.day, t.model, t.purpose] }), index("ai_usage_day_idx").on(t.day)],
+);
+
 export type Household = typeof households.$inferSelect;
 export type User = typeof users.$inferSelect;
 export type Transaction = typeof transactions.$inferSelect;
