@@ -12,6 +12,7 @@ import {
   toCategoryInfo,
   listOpenReminders,
   listRecurring,
+  loadLoans,
   listTransactionsForMonth,
   hasLocale,
   localeKeys,
@@ -105,6 +106,13 @@ export function createApp(options: ApiOptions): Hono<{ Variables: AuthVariables 
     if (!household) return c.json({ error: "not found" }, 404);
     const list = await listRecurring(db, household.id);
     return c.json({ recurring: list.map((p) => ({ ...p, next: nextDue(p, household.timezone) })) });
+  });
+
+  // Loans as they stand now: monthly payment, money left, share paid, last month.
+  app.get("/api/households/:id/loans", async (c) => {
+    const household = await authorizedHousehold(c.get("tgUser").id, Number(c.req.param("id")));
+    if (!household) return c.json({ error: "not found" }, 404);
+    return c.json(await loadLoans(db, household));
   });
 
   app.get("/api/households/:id/plans", async (c) => {

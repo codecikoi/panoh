@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReportData, Transaction } from "@madat/core";
-import { monthPeriod, previousPeriod, weekPeriod } from "@madat/core";
+import { EMPTY_OUTLOOK, monthPeriod, previousPeriod, weekPeriod } from "@madat/core";
 import { renderReportHtml } from "./html.js";
 
 function tx(partial: Partial<Transaction>): Transaction {
@@ -68,6 +68,29 @@ describe("renderReportHtml", () => {
     const alone = renderReportHtml({ locale: "ru", tz: "UTC", assistantName: "Madat", title: null, data: group });
     expect(alone).not.toContain("Кто сколько потратил");
     expect(alone).not.toContain("<th>Кто</th>");
+  });
+
+  it("lists loans in a monthly report: share paid when the whole sum is known, the totals after", () => {
+    const loan = { dayOfMonth: 15, paidOff: false, estimated: false, currency: "UZS" };
+    const loans = {
+      loans: [
+        { ...loan, id: 1, name: "Ипотека <дом>", amount: 4_500_000, left: 180_000_000, paymentsLeft: 40, endPeriod: "2030-03", principal: 300_000_000, paidPct: 40 },
+        { ...loan, id: 2, name: "Рассрочка", amount: 800_000, left: null, paymentsLeft: null, endPeriod: null, principal: null, paidPct: null },
+      ],
+      monthly: 5_300_000, left: 180_000_000, unknown: 1, principal: 300_000_000, paidPct: 40,
+    };
+    const html = renderReportHtml({
+      locale: "ru", tz: "UTC", assistantName: "Madat", title: null,
+      data: data({ month: { outlook: EMPTY_OUTLOOK, insights: null, balance: null, loans } }),
+    });
+    const flat = html.replace(/[\u00a0\u202f]/g, " ");
+    expect(flat).toContain("<h2>Кредиты</h2>");
+    expect(flat).toContain("Ипотека &lt;дом&gt;");
+    expect(flat).toContain("выплачено 40% из 300 000 000");
+    expect(flat).toContain("платежей: 40 · последний — март 2030");
+    expect(flat).toContain("остаток не указан");
+    expect(flat).toContain("осталось выплатить 180 000 000");
+    expect(renderReportHtml({ locale: "ru", tz: "UTC", assistantName: "Madat", title: null, data: data() })).not.toContain("<h2>Кредиты</h2>");
   });
 
   it("goes right-to-left for Arabic and skips month-only blocks for a week", () => {

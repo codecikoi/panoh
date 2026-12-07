@@ -14,9 +14,9 @@ describe("normalizeItems", () => {
   it("applies defaults and validates categories", () => {
     const items = normalizeItems(
       [
-        { kind: "expense", amount: 150000, currency: null, category: "groceries", note: "продукты", date: null, date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.95 },
-        { kind: "expense", amount: -20000, currency: "сум", category: "spaceships", note: "такси", date: "2026-10-12", date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 7 },
-        { kind: "none", amount: null, currency: null, category: null, note: "", date: null, date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 1 },
+        { kind: "expense", amount: 150000, currency: null, category: "groceries", note: "продукты", date: null, date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.95 },
+        { kind: "expense", amount: -20000, currency: "сум", category: "spaceships", note: "такси", date: "2026-10-12", date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 7 },
+        { kind: "none", amount: null, currency: null, category: null, note: "", date: null, date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 1 },
       ],
       ctx,
     );
@@ -27,7 +27,7 @@ describe("normalizeItems", () => {
 
   it("keeps only changed fields for corrections", () => {
     const [item] = normalizeItems(
-      [{ kind: "correction", amount: 115000, currency: null, category: null, note: "", date: null, date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 }],
+      [{ kind: "correction", amount: 115000, currency: null, category: null, note: "", date: null, date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 }],
       ctx,
     );
     expect(item?.changed).toEqual({ amount: 115000 });
@@ -38,7 +38,7 @@ describe("normalizeItems", () => {
     const krw = { ...ctx, baseCurrency: "KRW" };
     const raw = (currency: string | null, kind: "expense" | "correction" = "expense") => ({
       kind, amount: kind === "expense" ? 5000 : null, currency, category: null, note: "", date: null, date_approximate: false, date_to: null, due_at: null,
-      day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9,
+      day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9,
     });
     // "кофе 5000" in a KRW family: the model's UZS (amount size, Tashkent, earlier records) is a guess.
     expect(normalizeItems([raw("UZS")], { ...krw, text: "кофе 5000" })[0]).toMatchObject({ currency: "KRW", currencyStated: false });
@@ -55,7 +55,7 @@ describe("normalizeItems", () => {
   });
 
   it("keeps additions and removals of positions apart from a new total", () => {
-    const base = { kind: "correction" as const, amount: null, currency: null, category: null, note: "", date: null, date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 };
+    const base = { kind: "correction" as const, amount: null, currency: null, category: null, note: "", date: null, date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 };
     const [add, remove, both] = normalizeItems(
       [
         { ...base, add_amount: -20000, add_note: " виноград " },
@@ -71,20 +71,20 @@ describe("normalizeItems", () => {
 
   it("converts reminder times from household timezone and keeps the time_specified flag", () => {
     const [item] = normalizeItems(
-      [{ kind: "reminder", amount: null, currency: null, category: null, note: "позвонить маме", date: null, date_approximate: false, date_to: null, due_at: "2026-10-15T10:00", day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 }],
+      [{ kind: "reminder", amount: null, currency: null, category: null, note: "позвонить маме", date: null, date_approximate: false, date_to: null, due_at: "2026-10-15T10:00", day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 }],
       ctx,
     );
     expect(item?.dueAt?.toISOString()).toBe("2026-10-15T05:00:00.000Z");
     expect(item?.timeSpecified).toBe(false);
     const [explicit] = normalizeItems(
-      [{ kind: "reminder", amount: null, currency: null, category: null, note: "врач", date: null, date_approximate: false, date_to: null, due_at: "2026-10-15T15:30", day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: true, confidence: 0.9 }],
+      [{ kind: "reminder", amount: null, currency: null, category: null, note: "врач", date: null, date_approximate: false, date_to: null, due_at: "2026-10-15T15:30", day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: true, confidence: 0.9 }],
       ctx,
     );
     expect(explicit?.timeSpecified).toBe(true);
   });
 
   it("keeps the repeat of a reminder, and a list request's target and period", () => {
-    const raw = { amount: null, currency: null, category: null, note: "", date: null, date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 };
+    const raw = { amount: null, currency: null, category: null, note: "", date: null, date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 };
     const [weekly, stray] = normalizeItems(
       [
         { ...raw, kind: "reminder", note: "вынести мусор", due_at: "2026-11-23T09:00", repeat: "weekly", weekdays: [3, 1, 8, 1] },
@@ -109,15 +109,15 @@ describe("normalizeItems", () => {
   it("puts month-only plans on the last day of the month", () => {
     const [plan, exact] = normalizeItems(
       [
-        { kind: "planned_expense", amount: 3000000, currency: null, category: "gifts", note: "подарок на свадьбу", date: "2026-12-01", date_approximate: true, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 },
-        { kind: "planned_expense", amount: 2000000, currency: null, category: null, note: "коляска", date: "2026-10-17", date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 },
+        { kind: "planned_expense", amount: 3000000, currency: null, category: "gifts", note: "подарок на свадьбу", date: "2026-12-01", date_approximate: true, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 },
+        { kind: "planned_expense", amount: 2000000, currency: null, category: null, note: "коляска", date: "2026-10-17", date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 },
       ],
       ctx,
     );
     expect(plan).toMatchObject({ date: "2026-12-31", hasDate: true, dateApproximate: true, category: "gifts", timeSpecified: false });
     expect(exact).toMatchObject({ date: "2026-10-17", dateApproximate: false, category: "other" });
     const [fix] = normalizeItems(
-      [{ kind: "correction", amount: null, currency: null, category: null, note: "", date: "2026-12-15", date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 }],
+      [{ kind: "correction", amount: null, currency: null, category: null, note: "", date: "2026-12-15", date_approximate: false, date_to: null, due_at: null, day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9 }],
       ctx,
     );
     expect(fix?.changed).toEqual({ date: "2026-12-15", dateApproximate: false });
@@ -148,7 +148,7 @@ describe("normalizeItems", () => {
     const own = { ...ctx, customCategories: [{ key: "custom_12", kind: "expense" as const, name: "Машина" }, { key: "custom_13", kind: "income" as const, name: "Аренда" }] };
     const raw = (partial: Partial<Parameters<typeof normalizeItems>[0][number]>) => ({
       kind: "expense" as const, amount: 50000, currency: null, category: null, note: "", date: null, date_approximate: false, date_to: null, due_at: null,
-      day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9, ...partial,
+      day_of_month: null, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9, ...partial,
     });
     const items = normalizeItems(
       [
@@ -181,21 +181,21 @@ describe("normalizeItems", () => {
   it("keeps a loan's term and money left only on loan kinds, and marks loans for the model", () => {
     const raw = (partial: Partial<Parameters<typeof normalizeItems>[0][number]>) => ({
       kind: "recurring_payment" as const, amount: 2000000, currency: null, category: "loans", note: "кредит", date: null, date_approximate: false, date_to: null, due_at: null,
-      day_of_month: 15, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9, ...partial,
+      day_of_month: 15, repeat: null, weekdays: null, remind_days_before: null, debt_left: null, payments_left: null, loan_total: null, target: null, emoji: null, add_amount: null, add_note: null, remove_item: null, time_specified: false, confidence: 0.9, ...partial,
     });
     const [created, update, prepay, expense, list] = normalizeItems(
       [
-        raw({ date_to: "2027-06-30", debt_left: 12000000 }),
-        raw({ kind: "loan_update", amount: null, target: "кредит", payments_left: 14, debt_left: -5, date_to: "июнь" }),
-        raw({ kind: "loan_prepayment", amount: 5000000, target: "кредит", debt_left: 7000000, payments_left: 3, date_to: "2027-01-31" }),
+        raw({ date_to: "2027-06-30", debt_left: 12000000, loan_total: 30000000 }),
+        raw({ kind: "loan_update", amount: null, target: "кредит", payments_left: 14, debt_left: -5, date_to: "июнь", loan_total: 0 }),
+        raw({ kind: "loan_prepayment", amount: 5000000, target: "кредит", debt_left: 7000000, payments_left: 3, date_to: "2027-01-31", loan_total: 9000000 }),
         raw({ kind: "expense", debt_left: 1, payments_left: 2, date_to: "2027-01-31" }),
         raw({ kind: "list_request", amount: null, target: "loans" }),
       ],
       ctx,
     );
-    expect(created).toMatchObject({ dateTo: "2027-06-30", debtLeft: 12000000, paymentsLeft: null, amount: 2000000 });
-    expect(update).toMatchObject({ kind: "loan_update", target: "кредит", paymentsLeft: 14, debtLeft: null, dateTo: null });
-    expect(prepay).toMatchObject({ kind: "loan_prepayment", amount: 5000000, debtLeft: null, paymentsLeft: null, dateTo: null });
+    expect(created).toMatchObject({ dateTo: "2027-06-30", debtLeft: 12000000, paymentsLeft: null, amount: 2000000, loanTotal: 30000000 });
+    expect(update).toMatchObject({ kind: "loan_update", target: "кредит", paymentsLeft: 14, debtLeft: null, dateTo: null, loanTotal: null });
+    expect(prepay).toMatchObject({ kind: "loan_prepayment", amount: 5000000, debtLeft: null, paymentsLeft: null, dateTo: null, loanTotal: null });
     expect(expense).toMatchObject({ debtLeft: null, paymentsLeft: null, dateTo: null });
     expect(list?.target).toBe("loans");
     const msg = buildExtractionUserMessage({ ...ctx, recurringPayments: [{ name: "Яндекс", amount: 2000000, currency: "UZS", dayOfMonth: 15, loan: true }] });

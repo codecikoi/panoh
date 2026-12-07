@@ -13,8 +13,8 @@ import { getRates } from "./rates.js";
  * - a remaining sum ("осталось 12 млн") → that sum minus every payment recorded on the loan since.
  * When both are known, the one stated later counts for the sum; the term still gives the last month.
  */
-export function isLoan(rp: Pick<RecurringPayment, "category" | "endPeriod" | "debtLeft">): boolean {
-  return rp.category === "loans" || rp.endPeriod !== null || rp.debtLeft !== null;
+export function isLoan(rp: Pick<RecurringPayment, "category" | "endPeriod" | "debtLeft" | "principal">): boolean {
+  return rp.category === "loans" || rp.endPeriod !== null || rp.debtLeft !== null || rp.principal !== null;
 }
 
 export interface LoanStat {
@@ -34,11 +34,15 @@ export interface LoanStat {
   estimated: boolean;
   /** Nothing is left to pay: the term is over or the money left reached zero. */
   paidOff: boolean;
+  /** The whole sum of the loan as the family named it (loan currency); null when never said. */
+  principal: number | null;
+  /** Share of the loan already paid, 0–100: (principal − left) / principal; null without both or when left is above the principal (interest). */
+  paidPct: number | null;
 }
 
 type LoanRow = Pick<
   RecurringPayment,
-  "id" | "name" | "amount" | "currency" | "dayOfMonth" | "lastPaidPeriod" | "createdAt" | "endPeriod" | "endSetAt" | "debtLeft" | "debtSetAt"
+  "id" | "name" | "amount" | "currency" | "dayOfMonth" | "lastPaidPeriod" | "createdAt" | "endPeriod" | "endSetAt" | "debtLeft" | "debtSetAt" | "principal"
 >;
 
 /** Months from `from` to `to`, both included (0 or less when `to` is earlier). */
@@ -91,6 +95,9 @@ export function computeLoan(rp: LoanRow, linked: Transaction[], tz: string, rate
     estimated = true;
   }
   const paidOff = termHolds ? scheduled === 0 : left !== null && left <= 0;
+  const principal = rp.principal !== null && rp.principal > 0 ? rp.principal : null;
+  // Left counted from a term includes interest and can be above the sum taken: then there is no honest share to show.
+  const paidPct = principal !== null && left !== null && left <= principal ? paidShare(principal - left, principal) : null;
   return {
     id: rp.id,
     name: rp.name,
@@ -102,7 +109,16 @@ export function computeLoan(rp: LoanRow, linked: Transaction[], tz: string, rate
     endPeriod,
     estimated,
     paidOff,
+    principal,
+    paidPct,
   };
+}
+
+/** Whole percent paid, kept off 0 and 100 unless it really is nothing or everything. */
+function paidShare(paid: number, total: number): number {
+  if (paid <= 0) return 0;
+  if (paid >= total) return 100;
+  return Math.min(99, Math.max(1, Math.round((paid / total) * 100)));
 }
 
 export interface LoanTerms {
@@ -112,6 +128,8 @@ export interface LoanTerms {
   paymentsLeft?: number | null;
   /** Money still to pay, loan currency. */
   debtLeft?: number | null;
+  /** The whole sum of the loan, loan currency. */
+  principal?: number | null;
 }
 
 /** The fields to store for a term or a remaining sum stated now; empty when nothing usable was said. */
@@ -120,8 +138,8 @@ export function loanPatch(
   terms: LoanTerms,
   tz: string,
   now = new Date(),
-): Partial<Pick<RecurringPayment, "endPeriod" | "endSetAt" | "debtLeft" | "debtSetAt">> {
-  const patch: Partial<Pick<RecurringPayment, "endPeriod" | "endSetAt" | "debtLeft" | "debtSetAt">> = {};
+): Partial<Pick<RecurringPayment, "endPeriod" | "endSetAt" | "debtLeft" | "debtSetAt" | "principal">> {
+  const patch: Partial<Pick<RecurringPayment, "endPeriod" | "endSetAt" | "debtLeft" | "debtSetAt" | "principal">> = {};
   const count = terms.paymentsLeft;
   if (typeof count === "number" && Number.isInteger(count) && count >= 0 && count <= 600) {
     patch.endPeriod = shiftMonthKey(firstUnpaidPeriod(rp, tz, DateTime.fromJSDate(now).setZone(tz).toISODate()!), count - 1);
@@ -134,6 +152,7 @@ export function loanPatch(
     patch.debtLeft = roundMoney(terms.debtLeft);
     patch.debtSetAt = now;
   }
+  if (typeof terms.principal === "number" && Number.isFinite(terms.principal) && terms.principal > 0) patch.principal = roundMoney(terms.principal);
   return patch;
 }
 
@@ -159,19 +178,39 @@ export interface LoansSummary {
   left: number | null;
   /** Loans whose money left is not known (no term with a payment, no remaining sum, or no rate). */
   unknown: number;
+  /** The whole sum of the loans that have a share paid (base currency); null when none has. */
+  principal: number | null;
+  /** Share paid over those loans, 0–100; null when none has a share. */
+  paidPct: number | null;
 }
 
 export function summarizeLoans(loans: LoanStat[], currency: string, rates: RateTable): LoansSummary {
   let monthly = 0;
   let left: number | null = null;
   let unknown = 0;
+  let principal = 0;
+  let paid = 0;
+  let shared = 0;
   for (const loan of loans) {
     if (loan.amount !== null) monthly += convert(loan.amount, loan.currency, currency, rates) ?? 0;
     const inBase = loan.left === null ? null : convert(loan.left, loan.currency, currency, rates);
     if (inBase === null) unknown++;
     else left = (left ?? 0) + inBase;
+    const whole = loan.paidPct === null || loan.principal === null ? null : convert(loan.principal, loan.currency, currency, rates);
+    if (whole !== null && inBase !== null) {
+      principal += whole;
+      paid += whole - inBase;
+      shared++;
+    }
   }
-  return { loans, monthly: roundMoney(monthly), left: left === null ? null : roundMoney(left), unknown };
+  return {
+    loans,
+    monthly: roundMoney(monthly),
+    left: left === null ? null : roundMoney(left),
+    unknown,
+    principal: shared ? roundMoney(principal) : null,
+    paidPct: shared ? paidShare(paid, principal) : null,
+  };
 }
 
 /** The household's active loans, biggest monthly payment first. */

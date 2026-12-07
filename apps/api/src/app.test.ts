@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("../../../packages/core/src/ai/insights.ts", () => ({ generateInsights: vi.fn().mockResolvedValue({ highlights: ["ok"], tips: [], mood: "neutral" }) }));
 process.env.LOG_LEVEL = "warn";
 
-import { createCustomCategory, createTestDb, createTransaction, ensureMember, getOrCreateHousehold, setBudget, signInitData, upsertUser, type DbHandle } from "@madat/core";
+import { createCustomCategory, createRecurring, createTestDb, createTransaction, ensureMember, getOrCreateHousehold, setBudget, signInitData, upsertUser, type DbHandle } from "@madat/core";
 import { createApp } from "./app.js";
 
 const token = "123:ABC";
@@ -67,6 +67,19 @@ describe("api", () => {
     expect((await app.request(`/api/households/${householdId}/planning`, { headers: { authorization: tma(43) } })).status).toBe(404);
     const plans = await app.request(`/api/households/${householdId}/plans`, { headers: { authorization: tma(42) } });
     expect(((await plans.json()) as { plans: unknown[] }).plans).toEqual([]);
+  });
+
+  it("returns the family's loans with the share paid", async () => {
+    await createRecurring(handle.db, {
+      householdId, name: "car", amount: 500, currency: "USD", category: "loans", dayOfMonth: 15, debtLeft: 15000, debtSetAt: new Date(), principal: 20000,
+    });
+    await createRecurring(handle.db, { householdId, name: "internet", amount: 30, currency: "USD", category: "utilities", dayOfMonth: 10 });
+    const res = await app.request(`/api/households/${householdId}/loans`, { headers: { authorization: tma(42) } });
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { loans: { name: string; left: number; paidPct: number }[]; monthly: number; left: number; paidPct: number; principal: number };
+    expect(data.loans).toEqual([expect.objectContaining({ name: "car", left: 15000, paidPct: 25 })]);
+    expect(data).toMatchObject({ monthly: 500, left: 15000, principal: 20000, paidPct: 25 });
+    expect((await app.request(`/api/households/${householdId}/loans`, { headers: { authorization: tma(43) } })).status).toBe(404);
   });
 
   it("serves dashboard strings without auth and falls back to English", async () => {

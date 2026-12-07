@@ -2,26 +2,31 @@ import { categoryIcon } from "@madat/core/categories";
 import { CategoryName, Icon, LoadError, Loading, Plate, Row } from "../components";
 import { dateTimeLabel, dayLabel, formatMoney, monthLabel } from "../format";
 import { useI18n } from "../i18n";
-import type { Household, PlanRow, RecurringRow, ReminderRow } from "../types";
+import type { Household, LoansSummary, PlanRow, RecurringRow, ReminderRow } from "../types";
 import { useApi } from "../useApi";
+import { LoansBlock } from "./Loans";
 
 export function PlansScreen({ household }: { household: Household }) {
   const { t, locale } = useI18n();
   const recurring = useApi<{ recurring: RecurringRow[] }>(`/households/${household.id}/recurring`);
   const plans = useApi<{ plans: PlanRow[] }>(`/households/${household.id}/plans`);
   const reminders = useApi<{ reminders: ReminderRow[] }>(`/households/${household.id}/reminders`);
-  if (recurring.error || plans.error || reminders.error) {
-    return <LoadError onRetry={() => (recurring.reload(), plans.reload(), reminders.reload())} />;
+  const loans = useApi<LoansSummary>(`/households/${household.id}/loans`);
+  if (recurring.error || plans.error || reminders.error || loans.error) {
+    return <LoadError onRetry={() => (recurring.reload(), plans.reload(), reminders.reload(), loans.reload())} />;
   }
-  if (!recurring.data || !plans.data || !reminders.data) return <Loading />;
+  if (!recurring.data || !plans.data || !reminders.data || !loans.data) return <Loading />;
 
-  const payments = [...recurring.data.recurring].sort((a, b) => a.next.date.localeCompare(b.next.date));
+  // Loans have their own block; the bills list keeps the rest.
+  const loanIds = new Set(loans.data.loans.map((l) => l.id));
+  const payments = recurring.data.recurring.filter((p) => !loanIds.has(p.id)).sort((a, b) => a.next.date.localeCompare(b.next.date));
   const own = reminders.data.reminders.filter((r) => r.kind === "reminder");
   const today = new Date().toISOString().slice(0, 10);
-  if (!payments.length && !plans.data.plans.length && !own.length) return <div className="empty">{t("dash.no_plans")}</div>;
+  if (!payments.length && !plans.data.plans.length && !own.length && !loanIds.size) return <div className="empty">{t("dash.no_plans")}</div>;
 
   return (
     <>
+      {loanIds.size ? <LoansBlock data={loans.data} currency={household.baseCurrency} recurring={recurring.data.recurring} /> : null}
       {plans.data.plans.length ? (
         <>
           <div className="section-title">{t("dash.plans")}</div>

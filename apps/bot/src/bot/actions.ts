@@ -755,7 +755,7 @@ async function handleRecurring(ctx: BotContext, item: ExtractedItem, meta: Apply
   // A loan's term or money left said along with it ("до июня 2027", "осталось 12 млн").
   const terms = loanPatch(
     { dayOfMonth: item.dayOfMonth, lastPaidPeriod: null, createdAt: new Date() },
-    { endDate: item.dateTo, paymentsLeft: item.paymentsLeft, debtLeft: item.debtLeft },
+    { endDate: item.dateTo, paymentsLeft: item.paymentsLeft, debtLeft: item.debtLeft, principal: item.loanTotal },
     scope.tz,
   );
   const rp = await createRecurring(ctx.deps.db, {
@@ -786,7 +786,8 @@ function describeLoan(stat: LoanStat): string {
   const left = stat.left !== null ? `${stat.left} ${stat.currency} left to pay` : "money left not stated";
   const count = stat.paymentsLeft !== null ? `${stat.paymentsLeft} payments left` : "payments left unknown";
   const end = stat.endPeriod !== null ? `last payment ${stat.endPeriod}` : "last payment unknown";
-  return `; it is a loan: ${left}, ${count}, ${end}${stat.estimated ? " (payments and last month estimated from the money left)" : ""}`;
+  const whole = stat.principal !== null ? `, the whole loan ${stat.principal} ${stat.currency}${stat.paidPct !== null ? ` (${stat.paidPct}% paid)` : ""}` : "";
+  return `; it is a loan: ${left}, ${count}, ${end}${stat.estimated ? " (payments and last month estimated from the money left)" : ""}${whole}`;
 }
 
 /** The loan line under a loan's confirmation (with the question about what is left when nothing was said); "" for a plain bill. */
@@ -842,9 +843,11 @@ async function handleLoanUpdate(ctx: BotContext, item: ExtractedItem, meta: Appl
     return true;
   }
   // The money left sometimes comes as the amount; in another currency it is counted in the loan's own.
-  let debtLeft = item.debtLeft ?? (item.paymentsLeft === null && item.dateTo === null ? item.amount : null);
-  if (debtLeft !== null && item.currencyStated && item.currency !== rp.currency) debtLeft = convert(debtLeft, item.currency, rp.currency, rates) ?? debtLeft;
-  const patch = loanPatch(rp, { endDate: item.dateTo, paymentsLeft: item.paymentsLeft, debtLeft }, scope.tz);
+  const nothingElse = item.paymentsLeft === null && item.dateTo === null && item.loanTotal === null;
+  const inLoanCurrency = (n: number | null) => (n !== null && item.currencyStated && item.currency !== rp.currency ? (convert(n, item.currency, rp.currency, rates) ?? n) : n);
+  const debtLeft = inLoanCurrency(item.debtLeft ?? (nothingElse ? item.amount : null));
+  const principal = inLoanCurrency(item.loanTotal);
+  const patch = loanPatch(rp, { endDate: item.dateTo, paymentsLeft: item.paymentsLeft, debtLeft, principal }, scope.tz);
   if (!Object.keys(patch).length) {
     await ctx.reply(t(scope.locale, "loan.ask"), replyOpts(meta));
     return true;
@@ -852,6 +855,7 @@ async function handleLoanUpdate(ctx: BotContext, item: ExtractedItem, meta: Appl
   const stated: Record<string, unknown> = {};
   if ("endPeriod" in patch) stated.endPeriod = patch.endPeriod;
   if ("debtLeft" in patch) stated.debtLeft = patch.debtLeft;
+  if ("principal" in patch) stated.principal = patch.principal;
   const diff = diffFields(rp, stated);
   const updated = await updateRecurring(db, rp.id, patch);
   if (!updated) return false;
@@ -1055,6 +1059,7 @@ export function correctionOf(changed: ExtractedItem["changed"]): ExtractedItem {
     remindDaysBefore: null,
     debtLeft: null,
     paymentsLeft: null,
+    loanTotal: null,
     target: null,
     emoji: null,
     timeSpecified: false,

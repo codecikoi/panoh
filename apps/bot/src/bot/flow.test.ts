@@ -69,7 +69,7 @@ let updateId = 1;
 function item(partial: Partial<ExtractedItem>): ExtractedItem {
   return {
     kind: "expense", amount: null, currency: "UZS", currencyStated: false, category: null, note: "", date: "2026-10-13", hasDate: false, dateApproximate: false, dateTo: null, dueAt: null,
-    dayOfMonth: null, repeat: null, weekdays: null, remindDaysBefore: null, debtLeft: null, paymentsLeft: null, target: null, emoji: null, timeSpecified: true, confidence: 0.95, changed: {}, ...partial,
+    dayOfMonth: null, repeat: null, weekdays: null, remindDaysBefore: null, debtLeft: null, paymentsLeft: null, loanTotal: null, target: null, emoji: null, timeSpecified: true, confidence: 0.95, changed: {}, ...partial,
   };
 }
 
@@ -1233,6 +1233,14 @@ describe("bot flow", () => {
     expect(await yandex()).toMatchObject({ debtLeft: 2_500_000, endPeriod: rp.endPeriod });
     expect((await listEdits(handle.db, "recurring", rp.id)).length).toBeGreaterThan(0);
 
+    // The whole sum of the loan: the share paid shows up; the sum is not taken for the money left.
+    mockExtraction([item({ kind: "loan_update", target: "Яндекс", amount: 5_000_000, loanTotal: 5_000_000 })]);
+    await sendText(bot, "+ Яндекс брали на 5 млн");
+    expect(lastSent().payload.text).toContain("выплачено 50%");
+    expect(await yandex()).toMatchObject({ principal: 5_000_000, debtLeft: 2_500_000 });
+    await sendText(bot, "/loans", cmd("/loans"));
+    expect(lastSent().payload.text).toContain("выплачено 50%");
+
     // An early repayment: an expense linked to the loan with no month, taken off what is left; the end is estimated.
     mockExtraction([item({ kind: "loan_prepayment", target: "Яндекс", amount: 500_000, category: "loans" })]);
     await sendText(bot, "+ досрочно внесли 500к по Яндексу");
@@ -1264,7 +1272,7 @@ describe("bot flow", () => {
 
     // "↩ Ещё платим": back in the list without a term, waiting for what is left.
     await press(bot, `loan:open:${rp.id}`, 6161, String(congrats.payload.text));
-    expect(await yandex()).toMatchObject({ active: true, endPeriod: null, debtLeft: null, botMessageId: 6161 });
+    expect(await yandex()).toMatchObject({ active: true, endPeriod: null, debtLeft: null, principal: 5_000_000, botMessageId: 6161 });
     expect(calls.filter((c) => c.method === "editMessageText").at(-1)!.payload.text).toContain("снова в списке");
 
     // Deleting the monthly payment opens its month again.

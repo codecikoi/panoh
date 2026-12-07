@@ -9,6 +9,7 @@ import { getInsights } from "./insights.js";
 import { loadMemberNames } from "./households.js";
 import type { MonthOutlook } from "./planning.js";
 import type { BalanceSummary } from "./summary.js";
+import type { LoansSummary } from "./loans.js";
 
 export interface ReportData {
   period: Period;
@@ -34,7 +35,7 @@ export interface ReportData {
   /** First names by user id, for the author column. */
   names: Record<number, string>;
   /** Limits, goals, plans, the money on hand and insights: only for a calendar-month report. */
-  month: { outlook: MonthOutlook; insights: Insights | null; balance: BalanceSummary | null } | null;
+  month: { outlook: MonthOutlook; insights: Insights | null; balance: BalanceSummary | null; loans: LoansSummary | null } | null;
 }
 
 /** Changes whenever a record of the period is added, edited or deleted, so a cached PDF can be reused until then. */
@@ -68,7 +69,7 @@ export async function loadReport(db: Db, household: Household, period: Period, o
   if (period.kind === "month") {
     const summary = await loadMonthlySummary(db, household, period.from.slice(0, 7));
     const insights = options.insights === false || summary.recordCount === 0 ? null : await getInsights(db, household, summary);
-    month = { outlook: summary.outlook, insights, balance: summary.balance };
+    month = { outlook: summary.outlook, insights, balance: summary.balance, loans: summary.loans };
   }
 
   const hasPrev = prevRows.length > 0;

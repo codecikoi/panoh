@@ -1,4 +1,4 @@
-import type { CustomCategoryInfo, Insights, MonthlySummary, Plan, RecurringPayment, Reminder, Transaction, MonthOutlook } from "@madat/core";
+import type { CustomCategoryInfo, Insights, LoanStat, LoansSummary, MonthlySummary, Plan, RecurringPayment, Reminder, Transaction, MonthOutlook } from "@madat/core";
 
 /** Dates arrive as ISO strings over JSON. */
 type Json<T> = { [K in keyof T]: T[K] extends Date ? string : T[K] extends Date | null ? string | null : T[K] };
@@ -32,4 +32,4 @@ export type PlanRow = Json<Plan>;
 export type ReminderRow = Json<Reminder>;
 export type RecurringRow = Json<RecurringPayment> & { next: { date: string; period: string; paid: boolean } };
 export type Outlook = MonthOutlook & { month: string };
-export type { Insights, MonthlySummary };
+export type { Insights, LoanStat, LoansSummary, MonthlySummary };

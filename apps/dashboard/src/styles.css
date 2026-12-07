@@ -83,6 +83,11 @@ main { padding: 4px 16px 16px; max-width: 640px; margin: 0 auto; }
 .bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--muted); overflow: hidden; margin-top: 4px; }
 .bar b { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
 .meter .bar { height: 8px; border-radius: 4px; }
+.row .full { grid-column: 1 / -1; white-space: normal; }
+.row .unknown { color: var(--warning-text); }
+.row.meter .bar { margin: 6px 0 4px; }
+.loans-total .bar { height: 8px; border-radius: 4px; margin: 10px 0 4px; }
+.loans-total + .card, .loans-card { margin-top: 8px; }
 .severity { display: inline-flex; align-items: center; gap: 4px; }
 .severity.warning { color: var(--warning-text); }
 .severity.critical { color: var(--error-text); }

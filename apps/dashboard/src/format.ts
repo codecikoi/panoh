@@ -11,6 +11,12 @@ export function formatMoneyCompact(amount: number, currency: string, locale: str
   }
 }
 
+/** "март 2030" — month and year inside a sentence (standalone month name, not capitalised). */
+export function monthInline(month: string, locale: string): string {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  return `${new Intl.DateTimeFormat(locale, { month: "long", timeZone: "UTC" }).format(Date.UTC(y, m - 1, 1))} ${y}`;
+}
+
 /** "Октябрь 2026" — month and year, capitalised, in the family's language. */
 export function monthLabel(month: string, locale: string): string {
   const [y, m] = month.split("-").map(Number) as [number, number];

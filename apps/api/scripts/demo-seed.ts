@@ -67,7 +67,14 @@ await add("expense", 120, "savings", "отпуск", prev.set({ day: 20 }), { go
 await createGoal(db, { householdId: household.id, title: "новый ноутбук", targetAmount: 1200, currency: "USD", deadline: null });
 await createPlan(db, { householdId: household.id, title: "подарок на свадьбу", amount: 250, currency: "USD", category: "gifts", plannedOn: now.endOf("month").toISODate()!, dateApproximate: true });
 await createPlan(db, { householdId: household.id, title: "ремонт машины", amount: 400, currency: "USD", category: "transport", plannedOn: now.plus({ months: 1 }).set({ day: 12 }).toISODate()! });
-await createRecurring(db, { householdId: household.id, name: "кредит", amount: 160, currency: "USD", category: "loans", dayOfMonth: 15 });
+// Loans: one counted down from what the bank says, one by its term, one with nothing said yet.
+const stated = now.toJSDate();
+await createRecurring(db, { householdId: household.id, name: "автокредит", amount: 160, currency: "USD", category: "loans", dayOfMonth: 15, debtLeft: 2400, debtSetAt: stated, principal: 6000 });
+await createRecurring(db, {
+  householdId: household.id, name: "ипотека", amount: 450, currency: "USD", category: "loans", dayOfMonth: 5,
+  endPeriod: now.plus({ years: 4 }).set({ month: 3 }).toFormat("yyyy-LL"), endSetAt: stated, principal: 90000,
+});
+await createRecurring(db, { householdId: household.id, name: "рассрочка на телефон", amount: 40, currency: "USD", category: "loans", dayOfMonth: 20 });
 await createRecurring(db, { householdId: household.id, name: "интернет", amount: 15, currency: "USD", category: "utilities", dayOfMonth: 28 });
 await createReminder(db, { householdId: household.id, kind: "reminder", title: "оплатить садик", dueAt: now.plus({ days: 2 }).set({ hour: 9, minute: 0 }).toJSDate() });
 console.log("demo household created:", household.id);

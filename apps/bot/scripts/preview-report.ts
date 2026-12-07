@@ -5,7 +5,7 @@
  */
 import { writeFile } from "node:fs/promises";
 import { DateTime } from "luxon";
-import { createGoal, createPlan, createTestDb, createTransaction, getOrCreateHousehold, loadReport, monthPeriod, setBudget, weekPeriod, todayISO } from "@madat/core";
+import { createGoal, createPlan, createRecurring, createTestDb, createTransaction, getOrCreateHousehold, loadReport, monthPeriod, setBudget, weekPeriod, todayISO } from "@madat/core";
 import { renderReportHtml } from "../src/report/html.js";
 import { htmlToPdf } from "../src/report/pdf.js";
 
@@ -38,6 +38,13 @@ await setBudget(db, household.id, "transport", 600000, "UZS");
 const goal = await createGoal(db, { householdId: household.id, title: "отпуск в Турции", targetAmount: 10000000, currency: "UZS", deadline: today.plus({ months: 8 }).endOf("month").toISODate()! });
 await add("expense", 1500000, "savings", "отпуск", prev.set({ day: 20 }), { goalId: goal.id });
 await createPlan(db, { householdId: household.id, title: "подарок на свадьбу", amount: 3000000, currency: "UZS", category: "gifts", plannedOn: today.endOf("month").toISODate()!, dateApproximate: true });
+const stated = new Date();
+await createRecurring(db, {
+  householdId: household.id, name: "ипотека", amount: 4500000, currency: "UZS", category: "loans", dayOfMonth: 15,
+  endPeriod: today.plus({ years: 3 }).toFormat("yyyy-LL"), endSetAt: stated, principal: 300000000,
+});
+await createRecurring(db, { householdId: household.id, name: "кредит <Яндекс>", amount: 2000000, currency: "UZS", category: "loans", dayOfMonth: 28, debtLeft: 7000000, debtSetAt: stated, principal: 20000000 });
+await createRecurring(db, { householdId: household.id, name: "рассрочка на телефон", amount: 800000, currency: "UZS", category: "loans", dayOfMonth: 5 });
 const period = process.argv[4] === "week" ? weekPeriod(todayISO(tz)) : monthPeriod(month);
 const data = await loadReport(db, household, period, { insights: false });
 data.month && (data.month.insights = { highlights: ["Продукты — самая большая статья: 28% расходов.", "Кафе уже вышли за лимит."], tips: ["Попробуйте закупаться раз в неделю по списку."], mood: "neutral" });

@@ -69,6 +69,7 @@ const RawItem = z.object({
   remind_days_before: z.number().int().nullable(),
   debt_left: z.number().nullable(),
   payments_left: z.number().int().nullable(),
+  loan_total: z.number().nullable(),
   target: z.string().nullable(),
   emoji: z.string().nullable(),
   add_amount: z.number().nullable(),
@@ -121,6 +122,8 @@ export interface ExtractedItem {
   debtLeft: number | null;
   /** recurring_payment / loan_update: payments still to make on a loan, as stated. */
   paymentsLeft: number | null;
+  /** recurring_payment / loan_update: the whole sum of the loan as taken ("взяли 300 млн"), as stated. */
+  loanTotal: number | null;
   /** list_request: one of LIST_TARGETS; other kinds: a name or "expense"/"income". */
   target: string | null;
   /** category_create: the emoji the user gave or the model picked. */
@@ -183,9 +186,9 @@ Return nothing but the structured output.
 - expense: money spent. Needs amount (number) and category from the expense list. If the message does not say what the money went to ("расход 94к", "потратил 50к", "spent 100$"), category = "other" and note = "": never guess a category or invent a note, the bot asks the user. A missing category alone does not lower confidence.
 - income: money received. Needs amount and category from the income list.
 - reminder: a thing to do at a date/time. Needs due_at (local date-time, "YYYY-MM-DDTHH:mm"), note (what to do) and time_specified. When it repeats ("каждый день в 21:00 записать расходы", "каждый понедельник выносить мусор", "по будням в 8 будить детей", "каждое 25 число передать показания счётчиков"), set repeat = daily, weekly (weekdays = ISO numbers, 1 Monday … 7 Sunday; "по будням" = 1–5, "по выходным" = 6–7) or monthly (day_of_month), and due_at = the first occurrence. Paying a bill every month is recurring_payment, not a repeating reminder. Other repeats (yearly, every two weeks) are not supported: return clarify saying the bot repeats daily, weekly or monthly.
-- recurring_payment: a bill that repeats every month on a fixed day (loan, rent, kindergarten, internet...). Needs day_of_month, note (short name), optional amount (the monthly payment), optional remind_days_before. For a loan, mortgage or instalment plan also take what the message says about how much is left: date_to = a day in the month of the last payment ("до июня 2027" → 2027-06-30), payments_left = the number of payments still to make ("осталось 14 платежей"), debt_left = the money still owed ("осталось выплатить 12 млн"). Each only when stated; never work one out from another.
+- recurring_payment: a bill that repeats every month on a fixed day (loan, rent, kindergarten, internet...). Needs day_of_month, note (short name), optional amount (the monthly payment), optional remind_days_before. For a loan, mortgage or instalment plan also take what the message says about how much is left: date_to = a day in the month of the last payment ("до июня 2027" → 2027-06-30), payments_left = the number of payments still to make ("осталось 14 платежей"), debt_left = the money still owed ("осталось выплатить 12 млн"), loan_total = the whole sum of the loan as taken ("взяли 300 млн", "ипотека на 300 млн", "кредит 300 млн на 5 лет, платим 4,5 млн каждое 15 число" → amount 4500000, loan_total 300000000). Each only when stated; never work one out from another. The monthly payment goes to amount, never to loan_total.
 - payment_done: the user says a KNOWN recurring payment or a KNOWN planned expense (see the lists in the user message) was paid or bought. Set target to that item's name exactly. Optional amount if stated (the actual amount may differ from the planned one). The regular monthly payment of a loan is payment_done.
-- loan_update: the user states how much is left on a KNOWN loan (marked "loan" in the list, or any known recurring payment the message calls a loan, mortgage or instalment plan): "по Яндексу осталось 12 млн", "ипотека до мая 2030", "по кредиту осталось 14 платежей", "по рассрочке ещё 3 платежа", also as a reply to that payment's confirmation ("осталось 6 платежей"). target = the payment's name exactly (null when it is a reply to it); debt_left, payments_left and date_to as for recurring_payment, only what is stated. Money left on a loan is never balance_set. If there is exactly one loan and the message names none, use it.
+- loan_update: the user states how much is left on a KNOWN loan (marked "loan" in the list, or any known recurring payment the message calls a loan, mortgage or instalment plan): "по Яндексу осталось 12 млн", "ипотека до мая 2030", "по кредиту осталось 14 платежей", "по рассрочке ещё 3 платежа", also as a reply to that payment's confirmation ("осталось 6 платежей"). Also the whole sum of the loan: "ипотеку брали на 300 млн", "осталось 180 из 300" (debt_left 180, loan_total 300). target = the payment's name exactly (null when it is a reply to it); debt_left, payments_left, loan_total and date_to as for recurring_payment, only what is stated. Money left on a loan is never balance_set. If there is exactly one loan and the message names none, use it.
 - loan_prepayment: money paid on a KNOWN loan ahead of schedule or on top of the monthly payment ("досрочно внесли 5 млн по Яндексу", "частично погасили ипотеку на 20 млн", "paid 1000$ extra on the car loan", "kreditni muddatidan oldin 5 mln to'ladik"). target = the loan's name exactly, amount required. If there is exactly one loan and the message names none, use it.
 - planned_expense: money the family intends to spend in the future ("в декабре подарок на свадьбу 3 млн", "plan 200$ for new tires next month", "в субботу купить коляску 2 млн"). Needs amount, category, note and date (the planned day). If only a month or a vague period is given, date = the last day of that month/period and date_approximate=true. If a time of day is stated, also set due_at and time_specified=true. Asking to be reminded to pay a specific amount on a date is a planned_expense too (the bot reminds on that day). Past or present tense ("bought", "paid", "spent") is an expense, not a plan.
 - budget_limit: a monthly spending limit for one expense category ("лимит на продукты 3 млн", "бюджет на кафе 1 млн", "no more than 1m a month on cafes") or for the whole month ("бюджет на месяц 5 млн", "общий лимит 5 млн", "budget 2000$ a month"): then category = "total". "Budget" and "limit" mean the same here. Needs category and amount.
@@ -216,7 +219,7 @@ Return nothing but the structured output.
 - A correction that only changes the time of a reminder keeps the original reminder date: return the full due_at with the new time and time_specified=true. A correction that moves a reminder to another date without naming a time returns due_at with the new date (keep the original time of day) and time_specified=false; the bot decides the final time.
 - Weekday names, months and relative words may be in any language.
 - date_to: only for report_request and list_request (the period's last day), and for recurring_payment and loan_update (the last payment of a loan), otherwise null.
-- debt_left, payments_left: only for recurring_payment and loan_update, otherwise null.
+- debt_left, payments_left, loan_total: only for recurring_payment and loan_update, otherwise null.
 - repeat, weekdays: only for a repeating reminder or a correction of one, otherwise null.
 - date_approximate: true only for planned_expense / goal (or a correction of their date) when no exact day was given; otherwise false.
 - emoji: only for category_create, otherwise null.
@@ -344,6 +347,7 @@ export function normalizeItems(raw: RawExtractedItem[], ctx: ExtractionContext):
       loanTerms && typeof r.payments_left === "number" && Number.isInteger(r.payments_left) && r.payments_left >= 0 && r.payments_left <= 600
         ? r.payments_left
         : null;
+    const loanTotal = loanTerms && typeof r.loan_total === "number" && Number.isFinite(r.loan_total) && r.loan_total > 0 ? r.loan_total : null;
 
     const changed: ExtractedItem["changed"] = {};
     if (r.kind === "correction") {
@@ -388,6 +392,7 @@ export function normalizeItems(raw: RawExtractedItem[], ctx: ExtractionContext):
       remindDaysBefore,
       debtLeft,
       paymentsLeft,
+      loanTotal,
       target: targetOf(r.kind, target),
       emoji: r.kind === "category_create" ? r.emoji?.trim() || null : null,
       timeSpecified: r.kind === "reminder" || r.kind === "correction" || r.kind === "planned_expense" ? r.time_specified === true : true,

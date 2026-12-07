@@ -325,6 +325,7 @@ export function loanLine(scope: Scope, stat: LoanStat): string {
   const approx = stat.estimated ? "≈ " : "";
   const parts: string[] = [];
   if (stat.left !== null) parts.push(t(L, "loan.left", { amount: money(scope, stat.left, stat.currency) }));
+  if (stat.paidPct !== null) parts.push(t(L, "loan.paid_pct", { pct: stat.paidPct }));
   if (stat.paymentsLeft !== null && stat.paymentsLeft > 0) parts.push(t(L, "loan.payments_left", { count: approx + stat.paymentsLeft }));
   if (stat.endPeriod !== null && !stat.paidOff) parts.push(t(L, "loan.last", { month: approx + formatMonthInline(stat.endPeriod, L) }));
   const text = parts.length ? parts.join(" · ") : t(L, "loan.unknown");

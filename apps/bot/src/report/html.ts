@@ -6,6 +6,7 @@ import {
   brandCssVars,
   categoryIcon,
   formatDate,
+  formatMonthInline,
   isCustomCategory,
   escapeHtml,
   formatMoney,
@@ -19,6 +20,7 @@ import {
   type CategoryStat,
   type GoalStat,
   type IconName,
+  type LoansSummary,
   type LocaleKey,
   type PersonStat,
   type ReportData,
@@ -202,6 +204,33 @@ function goalMeters(view: ReportView, tr: Tr, goals: GoalStat[]): string {
     .join("");
 }
 
+/** Loans as they stand: what is left on each (with the share paid when the whole sum is known), then the totals. */
+function loanMeters(view: ReportView, tr: Tr, data: LoansSummary): string {
+  const rows = data.loans.map((l) => {
+    const money = (n: number) => formatMoney(n, l.currency, view.locale);
+    const approx = l.estimated ? "≈ " : "";
+    const details = [
+      l.amount !== null ? tr("dash.loan_monthly", { amount: money(l.amount), day: l.dayOfMonth }) : "",
+      l.left === null
+        ? tr("loan.unknown")
+        : l.paymentsLeft !== null && l.paymentsLeft > 0 && l.endPeriod !== null
+          ? tr("dash.loan_term", { count: approx + l.paymentsLeft, month: approx + formatMonthInline(l.endPeriod, view.locale) })
+          : "",
+    ].filter(Boolean);
+    const label = `<span class="cat">${icon("landmark")}<b>${escapeHtml(l.name)}</b></span>${details.length ? ` <span class="muted">· ${escapeHtml(details.join(" · "))}</span>` : ""}`;
+    const left = l.left === null ? "—" : money(l.left);
+    if (l.paidPct === null || l.principal === null) return `<div class="meter"><div>${label}</div><div class="num">${left}</div></div>`;
+    return meter(label, `${left} · ${escapeHtml(tr("dash.loan_paid", { pct: l.paidPct, amount: money(l.principal) }))}`, l.paidPct, "var(--accent)", "var(--muted)");
+  });
+  const base = (n: number) => formatMoney(n, view.data.currency, view.locale);
+  const total =
+    data.left !== null
+      ? tr("loans.total", { monthly: base(data.monthly), left: base(data.left) })
+      : tr("loans.total_monthly", { monthly: base(data.monthly) });
+  const paid = data.paidPct !== null && data.principal !== null ? ` <span class="muted">· ${escapeHtml(tr("dash.loan_paid", { pct: data.paidPct, amount: base(data.principal) }))}</span>` : "";
+  return `${rows.join("")}<p>${total}${paid}</p>`;
+}
+
 /** Who spent what: one meter per member, share of the attributed expenses, income in the small print. */
 function personMeters(view: ReportView, people: PersonStat[]): string {
   const money = (n: number) => formatMoney(n, view.data.currency, view.locale);
@@ -312,6 +341,7 @@ export function renderReportHtml(view: ReportView): string {
   if (view.title !== null && spenders.length >= 2) parts.push(`<h2>${escapeHtml(tr("report.spent_by"))}</h2>${personMeters(view, spenders)}`);
   if (data.month?.outlook.budgets.length) parts.push(`<h2>${plain(tr("summary.budgets"))}</h2>${budgetMeters(catName, view, data.month.outlook.budgets)}`);
   if (data.month?.outlook.goals.length) parts.push(`<h2>${plain(tr("summary.goals"))}</h2>${goalMeters(view, tr, data.month.outlook.goals)}`);
+  if (data.month?.loans?.loans.length) parts.push(`<h2>${escapeHtml(tr("dash.loans"))}</h2>${loanMeters(view, tr, data.month.loans)}`);
   if (data.month?.outlook.plans.length) {
     const rows = data.month.outlook.plans
       .map(

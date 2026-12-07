@@ -9,6 +9,7 @@ import { useI18n } from "../i18n";
 import { tg } from "../telegram";
 import type { Household, SummaryResponse } from "../types";
 import { useApi } from "../useApi";
+import { LoansCard } from "./Loans";
 
 export function MonthScreen({ household, month }: { household: Household; month: string }) {
   const { t, locale } = useI18n();
@@ -86,6 +87,7 @@ export function MonthScreen({ household, month }: { household: Household; month:
           <span className="meta">{t("dash.since", { date: dayLabel(s.balance.asOf, locale, true) })}</span>
         </div>
       ) : null}
+      {s.loans?.loans.length ? <LoansCard data={s.loans} currency={s.currency} /> : null}
 
       <div className="section-title">{t("dash.changes")}</div>
       <div className="card pad">

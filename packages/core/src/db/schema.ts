@@ -120,6 +120,8 @@ export const recurringPayments = pgTable(
     /** Loans: money still to pay as the family stated it; payments linked to the loan after `debtSetAt` are taken off. */
     debtLeft: money("debt_left"),
     debtSetAt: timestamp("debt_set_at", { withTimezone: true }),
+    /** Loans: the whole sum of the loan as the family named it ("взяли 300 млн"), loan currency; gives the share already paid. */
+    principal: money("principal"),
     sourceChatId: tgId("source_chat_id"),
     sourceMessageId: tgId("source_message_id"),
     botMessageId: tgId("bot_message_id"),

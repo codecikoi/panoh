@@ -37,7 +37,7 @@ function tx(partial: Partial<Transaction>): Transaction {
 function rp(partial: Partial<RecurringPayment>): RecurringPayment {
   return {
     id: id++, householdId: 1, userId: null, name: "кредит", amount: 2000000, currency: "UZS", category: "loans", dayOfMonth: 15,
-    remindDaysBefore: null, active: true, lastPaidPeriod: null, endPeriod: null, endSetAt: null, debtLeft: null, debtSetAt: null,
+    remindDaysBefore: null, active: true, lastPaidPeriod: null, endPeriod: null, endSetAt: null, debtLeft: null, debtSetAt: null, principal: null,
     sourceChatId: null, sourceMessageId: null, botMessageId: null,
     createdAt: created, updatedAt: created, ...partial,
   };
