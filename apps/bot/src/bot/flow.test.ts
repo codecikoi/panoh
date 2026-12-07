@@ -69,7 +69,7 @@ let updateId = 1;
 function item(partial: Partial<ExtractedItem>): ExtractedItem {
   return {
     kind: "expense", amount: null, currency: "UZS", currencyStated: false, category: null, note: "", date: "2026-10-13", hasDate: false, dateApproximate: false, dateTo: null, dueAt: null,
-    dayOfMonth: null, repeat: null, weekdays: null, remindDaysBefore: null, target: null, emoji: null, timeSpecified: true, confidence: 0.95, changed: {}, ...partial,
+    dayOfMonth: null, repeat: null, weekdays: null, remindDaysBefore: null, debtLeft: null, paymentsLeft: null, target: null, emoji: null, timeSpecified: true, confidence: 0.95, changed: {}, ...partial,
   };
 }
 
@@ -1205,5 +1205,74 @@ describe("bot flow", () => {
     mockExtraction([item({ kind: "correction", note: "выпить витамины", changed: { note: "выпить витамины" } })]);
     await sendText(bot, "не таблетку, а витамины", { reply_to_message: { message_id: pill.botMessageId, from: me, chat, date: 1, text: "x" } });
     expect(await getSeries(handle.db, pills[0]!.seriesId!)).toMatchObject({ title: "выпить витамины" });
+  });
+  it("tracks a loan: term, money left, early repayment, payment, payoff and reopen", async () => {
+    const cmd = (text: string) => ({ entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]!.length }] });
+    const yandex = async () => (await listRecurring(handle.db, 1, false)).find((rp) => rp.name === "Яндекс")!;
+
+    // A loan with its term: the confirmation says what is left and how many payments.
+    mockExtraction([item({ kind: "recurring_payment", note: "Яндекс", amount: 1_000_000, dayOfMonth: 28, category: "loans", paymentsLeft: 3 })]);
+    await sendText(bot, "+ кредит Яндекс 1 млн каждое 28 число, осталось 3 платежа");
+    expect(flat(lastSent().payload.text)).toContain("🏦 Осталось выплатить <b>3 000 000");
+    expect(lastSent().payload.text).toContain("платежей: 3");
+    const rp = await yandex();
+    expect(rp.endPeriod).not.toBeNull();
+
+    // "Сколько у нас кредитов?" and /loans: the same list with the loan and a total.
+    mockExtraction([item({ kind: "list_request", target: "loans" })]);
+    await sendText(bot, "Мадат сколько у нас кредитов?");
+    expect(lastSent().payload.text).toContain("🏦 <b>Кредиты</b>");
+    expect(lastSent().payload.text).toContain("<b>Яндекс</b>");
+    await sendText(bot, "/loans", cmd("/loans"));
+    expect(flat(lastSent().payload.text)).toContain("<b>Яндекс</b> · 1 000 000");
+
+    // The bank says what is left: the later statement counts, the stated term still gives the last month.
+    mockExtraction([item({ kind: "loan_update", target: "Яндекс", debtLeft: 2_500_000 })]);
+    await sendText(bot, "+ по Яндексу осталось 2.5 млн");
+    expect(flat(lastSent().payload.text)).toContain("Осталось выплатить <b>2 500 000");
+    expect(await yandex()).toMatchObject({ debtLeft: 2_500_000, endPeriod: rp.endPeriod });
+    expect((await listEdits(handle.db, "recurring", rp.id)).length).toBeGreaterThan(0);
+
+    // An early repayment: an expense linked to the loan with no month, taken off what is left; the end is estimated.
+    mockExtraction([item({ kind: "loan_prepayment", target: "Яндекс", amount: 500_000, category: "loans" })]);
+    await sendText(bot, "+ досрочно внесли 500к по Яндексу");
+    const early = flat(lastSent().payload.text);
+    expect(early).toContain("🏦 <b>Досрочно</b> · Яндекс · 500 000");
+    expect(early).toContain("Осталось выплатить <b>2 000 000");
+    expect(early).toContain("платежей: ≈ 2");
+    const [prepaid] = await listRecentTransactions(handle.db, 1, 1);
+    expect(prepaid).toMatchObject({ recurringPaymentId: rp.id, period: null, category: "loans", amount: 500_000 });
+
+    // The monthly payment marks its month and is taken off as well.
+    mockExtraction([item({ kind: "payment_done", target: "Яндекс" })]);
+    await sendText(bot, "+ оплатили Яндекс");
+    expect(flat(lastSent().payload.text)).toContain("Осталось выплатить <b>1 000 000");
+    const [paid] = await listRecentTransactions(handle.db, 1, 1);
+    expect(paid?.recurringPaymentId).toBe(rp.id);
+    expect(paid?.period).not.toBeNull();
+    expect((await yandex()).lastPaidPeriod).toBe(paid!.period);
+
+    // Paying off the rest closes the loan with congratulations and a way back.
+    mockExtraction([item({ kind: "loan_prepayment", target: "Яндекс", amount: 1_000_000, category: "loans" })]);
+    await sendText(bot, "+ закрыли Яндекс, внесли последний миллион");
+    const congrats = lastSent();
+    expect(congrats.payload.text).toContain("🎉 <b>Яндекс</b> — выплачено!");
+    expect(JSON.stringify(congrats.payload.reply_markup)).toContain(`loan:open:${rp.id}`);
+    expect((await yandex()).active).toBe(false);
+    await sendText(bot, "/loans", cmd("/loans"));
+    expect(lastSent().payload.text).not.toContain("Яндекс");
+
+    // "↩ Ещё платим": back in the list without a term, waiting for what is left.
+    await press(bot, `loan:open:${rp.id}`, 6161, String(congrats.payload.text));
+    expect(await yandex()).toMatchObject({ active: true, endPeriod: null, debtLeft: null, botMessageId: 6161 });
+    expect(calls.filter((c) => c.method === "editMessageText").at(-1)!.payload.text).toContain("снова в списке");
+
+    // Deleting the monthly payment opens its month again.
+    await press(bot, `tx:del:${paid!.id}`, 6262, "x");
+    expect((await yandex()).lastPaidPeriod).not.toBe(paid!.period);
+
+    // The monthly summary has a loans line.
+    await sendText(bot, "/summary", cmd("/summary"));
+    expect(lastSent().payload.text).toContain("🏦 Кредиты:");
   });
 });

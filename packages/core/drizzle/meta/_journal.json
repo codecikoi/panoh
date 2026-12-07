@@ -64,6 +64,13 @@
       "when": 1796287402764,
       "tag": "0008_ai_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796654682885,
+      "tag": "0009_loans",
+      "breakpoints": true
     }
   ]
 }

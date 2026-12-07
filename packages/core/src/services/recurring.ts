@@ -2,8 +2,8 @@ import { and, desc, eq } from "drizzle-orm";
 import { DateTime } from "luxon";
 import type { Db } from "../db/client.js";
 import { recurringPayments, type Household, type NewRecurringPayment, type RecurringPayment } from "../db/schema.js";
-import { atLocalTime, nextDueDate, todayISO } from "../dates.js";
-import { createReminderIfMissing, cancelRemindersForPeriod } from "./reminders.js";
+import { atLocalTime, nextDueDate, shiftMonthKey, todayISO } from "../dates.js";
+import { createReminderIfMissing, cancelRemindersForPeriod, restoreRemindersForPeriod } from "./reminders.js";
 
 export async function createRecurring(db: Db, input: NewRecurringPayment): Promise<RecurringPayment> {
   const rows = await db.insert(recurringPayments).values(input).returning();
@@ -108,11 +108,25 @@ export function nextDue(payment: RecurringPayment, tz: string, fromDate = todayI
   return { date, period, paid: payment.lastPaidPeriod === period };
 }
 
+/**
+ * The month a "paid" message refers to: this month's payment when its day has passed and it is still unpaid
+ * (paid late), otherwise the next one due. Without the first case a late payment closed next month instead.
+ */
+export function periodToPay(payment: Pick<RecurringPayment, "dayOfMonth" | "lastPaidPeriod">, tz: string, today = todayISO(tz)): string {
+  const current = today.slice(0, 7);
+  const thisMonthDue = nextDueDate(payment.dayOfMonth, `${current}-01`);
+  const paidThisMonth = payment.lastPaidPeriod !== null && payment.lastPaidPeriod >= current;
+  if (thisMonthDue < today && !paidThisMonth) return current;
+  return nextDue(payment as RecurringPayment, tz, today).period;
+}
+
 /** Creates the "upcoming" and "due today" reminders for the next unpaid period. Idempotent. */
 export async function ensureRemindersFor(db: Db, payment: RecurringPayment, household: Household, now = new Date()): Promise<void> {
   const tz = household.timezone;
   const due = nextDue(payment, tz);
   if (due.paid) return;
+  // A loan's term is over: nothing more to remind about (the loan is closed separately).
+  if (payment.endPeriod !== null && due.period > payment.endPeriod) return;
   const daysBefore = payment.remindDaysBefore ?? household.remindDaysBefore;
   const hour = household.reminderHour;
   const dueAtDay = atLocalTime(due.date, hour, tz);
@@ -142,6 +156,20 @@ export async function ensureRemindersFor(db: Db, payment: RecurringPayment, hous
 export async function markPaid(db: Db, payment: RecurringPayment, period: string): Promise<RecurringPayment | undefined> {
   await cancelRemindersForPeriod(db, payment.id, period);
   return updateRecurring(db, payment.id, { lastPaidPeriod: period });
+}
+
+/**
+ * The payment record of a period was deleted: that month counts as unpaid again (the month before it as paid)
+ * and its reminders come back. Only the latest paid month is rolled back; an older one changes nothing.
+ */
+export async function unmarkPaid(db: Db, payment: RecurringPayment, period: string, household: Household): Promise<RecurringPayment | undefined> {
+  if (payment.lastPaidPeriod !== period) return payment;
+  const updated = await updateRecurring(db, payment.id, { lastPaidPeriod: shiftMonthKey(period, -1) });
+  if (updated?.active) {
+    await restoreRemindersForPeriod(db, payment.id, period);
+    await ensureRemindersFor(db, updated, household);
+  }
+  return updated;
 }
 
 export interface UpcomingPayment {

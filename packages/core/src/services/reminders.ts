@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, or, type SQL } from "drizzle-orm";
 import { DateTime } from "luxon";
 import type { Db } from "../db/client.js";
 import { reminders, type NewReminder, type Reminder } from "../db/schema.js";
@@ -87,6 +87,24 @@ export async function snoozeReminder(db: Db, id: number, until: Date): Promise<R
   const current = await getReminder(db, id);
   if (!current) return undefined;
   return updateReminder(db, id, { status: "scheduled", dueAt: until, snoozeCount: current.snoozeCount + 1 });
+}
+
+/** Brings back the bill reminders of a period that were cancelled by marking it paid and have not gone out yet. */
+export async function restoreRemindersForPeriod(db: Db, recurringPaymentId: number, period: string, now = new Date()): Promise<number> {
+  const rows = await db
+    .update(reminders)
+    .set({ status: "scheduled", updatedAt: new Date() })
+    .where(
+      and(
+        eq(reminders.recurringPaymentId, recurringPaymentId),
+        eq(reminders.period, period),
+        eq(reminders.status, "cancelled"),
+        isNull(reminders.notifiedMessageId),
+        gt(reminders.dueAt, now),
+      ),
+    )
+    .returning({ id: reminders.id });
+  return rows.length;
 }
 
 export async function cancelRemindersForPeriod(db: Db, recurringPaymentId: number, period: string): Promise<number> {

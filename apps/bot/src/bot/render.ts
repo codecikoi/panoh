@@ -15,6 +15,7 @@ import {
   formatDateTime,
   formatMoney,
   formatMonth,
+  formatMonthInline,
   formatPercent,
   formatPeriod,
   itemsOf,
@@ -34,6 +35,8 @@ import {
   type Goal,
   type GoalStat,
   type Insights,
+  type LoanStat,
+  type LoansSummary,
   type Period,
   type Plan,
   type MonthlySummary,
@@ -314,6 +317,63 @@ export function recurringKeyboard(scope: Scope, rp: RecurringPayment): InlineKey
 
 export function paidText(scope: Scope, name: string, amount: number | null, currency: string): string {
   return t(scope.locale, "confirm.paid", { name: escapeHtml(name), amount: amount !== null ? money(scope, amount, currency) : "—" });
+}
+
+/** "🏦 12 000 000 left to pay · payments left: 6 · last one: June 2027"; ≈ where it is worked out from the money left. */
+export function loanLine(scope: Scope, stat: LoanStat): string {
+  const L = scope.locale;
+  const approx = stat.estimated ? "≈ " : "";
+  const parts: string[] = [];
+  if (stat.left !== null) parts.push(t(L, "loan.left", { amount: money(scope, stat.left, stat.currency) }));
+  if (stat.paymentsLeft !== null && stat.paymentsLeft > 0) parts.push(t(L, "loan.payments_left", { count: approx + stat.paymentsLeft }));
+  if (stat.endPeriod !== null && !stat.paidOff) parts.push(t(L, "loan.last", { month: approx + formatMonthInline(stat.endPeriod, L) }));
+  const text = parts.length ? parts.join(" · ") : t(L, "loan.unknown");
+  // Capital first letter after the emoji, past any leading tag ("<b>12 000 000</b> left" stays as is).
+  return `🏦 ${text.replace(/^((?:<[^>]+>)*)(\p{L})/u, (_, tags: string, ch: string) => tags + ch.toUpperCase())}`;
+}
+
+/** The loan line under a confirmation, with the question about what is left when the family never said. */
+export function loanFooter(scope: Scope, stat: LoanStat): string {
+  const unknown = stat.left === null && stat.paymentsLeft === null;
+  return `\n${loanLine(scope, stat)}${unknown ? `\n${t(scope.locale, "loan.ask")}` : ""}`;
+}
+
+/** "🏦 Early repayment · Яндекс · 5 000 000", with who made it in a group. */
+export function prepaymentText(scope: Scope, tx: Transaction): string {
+  const who = authorName(scope, tx.userId);
+  return t(scope.locale, "confirm.prepayment", { name: escapeHtml(tx.note), amount: money(scope, tx.amount, tx.currency) }) + (who ? `\n${escapeHtml(who)}` : "");
+}
+
+export function loansListText(scope: Scope, data: LoansSummary): string {
+  const L = scope.locale;
+  if (!data.loans.length) return t(L, "loans.empty");
+  const blocks = data.loans.map((loan) => {
+    const head = t(L, "loans.line", {
+      name: escapeHtml(loan.name),
+      amount: loan.amount !== null ? money(scope, loan.amount, loan.currency) : "—",
+      day: loan.dayOfMonth,
+    });
+    return `${head}\n${loanLine(scope, loan)}`;
+  });
+  const lines = [t(L, "loans.title"), "", blocks.join("\n\n")];
+  if (data.loans.length > 1 || data.unknown > 0) {
+    lines.push("");
+    lines.push(
+      data.left !== null && data.unknown === 0
+        ? t(L, "loans.total", { monthly: money(scope, data.monthly), left: money(scope, data.left) })
+        : t(L, "loans.total_monthly", { monthly: money(scope, data.monthly) }),
+    );
+  }
+  const unknown = data.loans.find((loan) => loan.left === null && loan.paymentsLeft === null);
+  if (unknown) {
+    lines.push("");
+    lines.push(t(L, "loans.hint", { name: escapeHtml(unknown.name) }));
+  }
+  return lines.join("\n");
+}
+
+export function loanPaidOffKeyboard(scope: Scope, id: number): InlineKeyboard {
+  return new InlineKeyboard().text(t(scope.locale, "btn.loan_reopen"), `loan:open:${id}`);
 }
 
 /** "20 Dec" for an exact date, "December 2026, no exact date" for a month-only plan. */
@@ -610,6 +670,11 @@ export function summaryText(scope: Scope, s: MonthlySummary, insights?: Insights
   }
   if (s.balance && s.balance.current !== null) {
     lines.push(t(L, "summary.balance", { amount: money(scope, s.balance.current), date: formatDate(s.balance.asOf, L) }));
+  }
+  if (s.loans && s.loans.left !== null && s.loans.unknown === 0) {
+    lines.push(t(L, "summary.loans", { monthly: money(scope, s.loans.monthly), left: money(scope, s.loans.left) }));
+  } else if (s.loans && s.loans.monthly > 0) {
+    lines.push(t(L, "summary.loans_monthly", { monthly: money(scope, s.loans.monthly) }));
   }
   const f = s.outlook.forecast;
   if (s.isCurrentMonth && f && f.ahead > 0) {

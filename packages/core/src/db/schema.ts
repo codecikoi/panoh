@@ -113,6 +113,13 @@ export const recurringPayments = pgTable(
     remindDaysBefore: integer("remind_days_before"),
     active: boolean("active").notNull().default(true),
     lastPaidPeriod: text("last_paid_period"),
+    /** Loans: month (YYYY-MM) of the last payment, as the family stated it ("до июня 2027", "осталось 14 платежей"). */
+    endPeriod: text("end_period"),
+    /** When the term was stated: early repayments made after it shorten the estimate. */
+    endSetAt: timestamp("end_set_at", { withTimezone: true }),
+    /** Loans: money still to pay as the family stated it; payments linked to the loan after `debtSetAt` are taken off. */
+    debtLeft: money("debt_left"),
+    debtSetAt: timestamp("debt_set_at", { withTimezone: true }),
     sourceChatId: tgId("source_chat_id"),
     sourceMessageId: tgId("source_message_id"),
     botMessageId: tgId("bot_message_id"),
@@ -284,6 +291,7 @@ export const transactions = pgTable(
     status: text("status").$type<"confirmed" | "pending" | "deleted">().notNull().default("confirmed"),
     confidence: real("confidence"),
     recurringPaymentId: integer("recurring_payment_id").references(() => recurringPayments.id, { onDelete: "set null" }),
+    /** The month a recurring payment was paid for; null with a recurringPaymentId means an early repayment of a loan. */
     period: text("period"),
     planId: integer("plan_id").references(() => plans.id, { onDelete: "set null" }),
     goalId: integer("goal_id").references(() => goals.id, { onDelete: "set null" }),

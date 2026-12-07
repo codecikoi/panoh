@@ -81,12 +81,17 @@ import {
   findReminderByBotMessage,
   findTransactionByBotMessage,
   getRates,
+  convert,
+  isLoan,
   listRecurring,
+  loadLoan,
+  loanPatch,
   log,
   markPaid,
   matchRecurringByName,
-  nextDue,
   normalizeCategory,
+  periodToPay,
+  unmarkPaid,
   softDeleteTransaction,
   t,
   toBase,
@@ -99,6 +104,7 @@ import {
   type ExtractedItem,
   type Goal,
   type ItemsPatch,
+  type LoanStat,
   type Period,
   type Plan,
   type RateTable,
@@ -232,6 +238,12 @@ export async function applyItems(ctx: BotContext, items: ExtractedItem[], meta: 
           break;
         case "payment_done":
           if (await handlePaymentDone(ctx, item, meta, rates)) outcome.handled++;
+          break;
+        case "loan_update":
+          if (await handleLoanUpdate(ctx, item, meta, rates)) outcome.handled++;
+          break;
+        case "loan_prepayment":
+          if (await handleLoanPrepayment(ctx, item, meta, rates)) outcome.handled++;
           break;
         case "planned_expense":
           if (await handlePlan(ctx, item, meta)) outcome.handled++;
@@ -740,6 +752,12 @@ async function handleRecurring(ctx: BotContext, item: ExtractedItem, meta: Apply
     await ctx.reply(t(scope.locale, "ask.day", { name: escapeHtml(name) }), replyOpts(meta));
     return true;
   }
+  // A loan's term or money left said along with it ("до июня 2027", "осталось 12 млн").
+  const terms = loanPatch(
+    { dayOfMonth: item.dayOfMonth, lastPaidPeriod: null, createdAt: new Date() },
+    { endDate: item.dateTo, paymentsLeft: item.paymentsLeft, debtLeft: item.debtLeft },
+    scope.tz,
+  );
   const rp = await createRecurring(ctx.deps.db, {
     householdId: scope.household.id,
     userId: scope.user?.id ?? null,
@@ -749,12 +767,136 @@ async function handleRecurring(ctx: BotContext, item: ExtractedItem, meta: Apply
     category: item.category ?? "loans",
     dayOfMonth: item.dayOfMonth,
     remindDaysBefore: item.remindDaysBefore,
+    ...terms,
     sourceChatId: meta.chatId,
     sourceMessageId: meta.sourceMessageId,
   });
   await ensureRemindersFor(ctx.deps.db, rp, scope.household);
-  const sent = await ctx.reply(R.recurringText(scope, rp), replyOpts(meta, { reply_markup: R.recurringKeyboard(scope, rp) }));
+  const text = R.recurringText(scope, rp) + (await loanFooterFor(ctx.deps.db, scope, rp));
+  const sent = await ctx.reply(text, replyOpts(meta, { reply_markup: R.recurringKeyboard(scope, rp) }));
   await updateRecurring(ctx.deps.db, rp.id, { botMessageId: sent.message_id });
+  await closeIfPaidOff(ctx.api, ctx.deps.db, scope, meta.chatId, rp.id);
+  return true;
+}
+
+// ---------- loans ----------
+
+/** Facts about a loan for the model, so a question about it is answered from the numbers. */
+function describeLoan(stat: LoanStat): string {
+  const left = stat.left !== null ? `${stat.left} ${stat.currency} left to pay` : "money left not stated";
+  const count = stat.paymentsLeft !== null ? `${stat.paymentsLeft} payments left` : "payments left unknown";
+  const end = stat.endPeriod !== null ? `last payment ${stat.endPeriod}` : "last payment unknown";
+  return `; it is a loan: ${left}, ${count}, ${end}${stat.estimated ? " (payments and last month estimated from the money left)" : ""}`;
+}
+
+/** The loan line under a loan's confirmation (with the question about what is left when nothing was said); "" for a plain bill. */
+async function loanFooterFor(db: Db, scope: Scope, rp: RecurringPayment): Promise<string> {
+  if (!isLoan(rp)) return "";
+  const stat = await loadLoan(db, rp, scope.tz);
+  return stat.paidOff ? "" : R.loanFooter(scope, stat);
+}
+
+/** The loan line under a payment or an early repayment of a loan, as it stands after it; "" otherwise. */
+export async function loanLineFor(db: Db, scope: Scope, rpId: number | null | undefined): Promise<string> {
+  if (!rpId) return "";
+  const rp = await getRecurring(db, rpId);
+  if (!rp || !rp.active || !isLoan(rp)) return "";
+  const stat = await loadLoan(db, rp, scope.tz);
+  return stat.paidOff ? "" : `\n${R.loanLine(scope, stat)}`;
+}
+
+/** A loan with nothing left to pay is closed (no more reminders) and the family is congratulated, with a way back. */
+export async function closeIfPaidOff(api: Api, db: Db, scope: Scope, chatId: number, rpId: number | null | undefined): Promise<boolean> {
+  if (!rpId) return false;
+  const rp = await getRecurring(db, rpId);
+  if (!rp || !rp.active || !isLoan(rp)) return false;
+  const stat = await loadLoan(db, rp, scope.tz);
+  if (!stat.paidOff) return false;
+  await deactivateRecurring(db, rp.id);
+  await api.sendMessage(chatId, t(scope.locale, "loan.paid_off", { name: escapeHtml(rp.name) }), { reply_markup: R.loanPaidOffKeyboard(scope, rp.id) });
+  return true;
+}
+
+/** The loan a message is about: by name, the confirmation it replies to, or the only loan when none is named. */
+async function findLoan(db: Db, scope: Scope, item: ExtractedItem, meta: ApplyMeta): Promise<RecurringPayment | undefined> {
+  const list = await listRecurring(db, scope.household.id);
+  const loans = list.filter(isLoan);
+  const named = matchRecurringByName(loans, item.target) ?? matchRecurringByName(list, item.target);
+  if (named) return named;
+  const reply = meta.replyTarget;
+  if (reply?.type === "recurring") return reply.row;
+  if (reply?.type === "transaction" && reply.row.recurringPaymentId) {
+    const linked = list.find((rp) => rp.id === reply.row.recurringPaymentId);
+    if (linked) return linked;
+  }
+  return loans.length === 1 ? loans[0] : undefined;
+}
+
+/** "По Яндексу осталось 12 млн", "ипотека до мая 2030", "осталось 14 платежей": what is left on a known loan. */
+async function handleLoanUpdate(ctx: BotContext, item: ExtractedItem, meta: ApplyMeta, rates: RateTable): Promise<boolean> {
+  const scope = ctx.scope;
+  const db = ctx.deps.db;
+  const rp = await findLoan(db, scope, item, meta);
+  if (!rp) {
+    await ctx.reply(t(scope.locale, "loan.not_found", { name: escapeHtml(item.target || item.note || "…") }), replyOpts(meta));
+    return true;
+  }
+  // The money left sometimes comes as the amount; in another currency it is counted in the loan's own.
+  let debtLeft = item.debtLeft ?? (item.paymentsLeft === null && item.dateTo === null ? item.amount : null);
+  if (debtLeft !== null && item.currencyStated && item.currency !== rp.currency) debtLeft = convert(debtLeft, item.currency, rp.currency, rates) ?? debtLeft;
+  const patch = loanPatch(rp, { endDate: item.dateTo, paymentsLeft: item.paymentsLeft, debtLeft }, scope.tz);
+  if (!Object.keys(patch).length) {
+    await ctx.reply(t(scope.locale, "loan.ask"), replyOpts(meta));
+    return true;
+  }
+  const stated: Record<string, unknown> = {};
+  if ("endPeriod" in patch) stated.endPeriod = patch.endPeriod;
+  if ("debtLeft" in patch) stated.debtLeft = patch.debtLeft;
+  const diff = diffFields(rp, stated);
+  const updated = await updateRecurring(db, rp.id, patch);
+  if (!updated) return false;
+  if (diff) await logEdit(db, scope.household.id, "recurring", rp.id, diff);
+  await ensureRemindersFor(db, updated, scope.household);
+  const text = R.recurringText(scope, updated) + (await loanFooterFor(db, scope, updated));
+  const sent = await ctx.reply(text, replyOpts(meta, { reply_markup: R.recurringKeyboard(scope, updated) }));
+  await updateRecurring(db, rp.id, { botMessageId: sent.message_id });
+  await closeIfPaidOff(ctx.api, db, scope, meta.chatId, rp.id);
+  return true;
+}
+
+/** "Досрочно внесли 5 млн по Яндексу": an expense linked to the loan with no month, taken off what is left. */
+async function handleLoanPrepayment(ctx: BotContext, item: ExtractedItem, meta: ApplyMeta, rates: RateTable): Promise<boolean> {
+  const scope = ctx.scope;
+  const db = ctx.deps.db;
+  const rp = await findLoan(db, scope, item, meta);
+  if (!rp || item.amount === null) {
+    return handleTransaction(ctx, { ...item, kind: "expense", category: item.category ?? "loans", note: item.note || item.target || "" }, meta, rates);
+  }
+  // Without a named currency the money goes in the loan's own (a dollar loan in a sum family).
+  const currency = item.currencyStated ? item.currency : rp.currency;
+  const tx = await createTransaction(db, {
+    householdId: scope.household.id,
+    userId: scope.user?.id ?? null,
+    kind: "expense",
+    amount: item.amount,
+    currency,
+    amountBase: toBase(item.amount, currency, scope.currency, rates),
+    baseCurrency: scope.currency,
+    category: rp.category,
+    note: rp.name,
+    occurredOn: item.date,
+    status: "confirmed",
+    confidence: item.confidence,
+    recurringPaymentId: rp.id,
+    period: null,
+    sourceChatId: meta.chatId,
+    sourceMessageId: meta.sourceMessageId,
+  });
+  const text = R.prepaymentText(scope, tx) + (await loanLineFor(db, scope, rp.id)) + (await budgetLineFor(db, scope, tx));
+  const sent = await ctx.reply(text, replyOpts(meta, { reply_markup: R.txKeyboard(scope, tx) }));
+  await updateTransaction(db, tx.id, { botMessageId: sent.message_id });
+  await notifyAlerts(ctx.api, ctx.deps, scope, meta.chatId);
+  await closeIfPaidOff(ctx.api, db, scope, meta.chatId, rp.id);
   return true;
 }
 
@@ -812,21 +954,28 @@ async function handlePaymentDone(ctx: BotContext, item: ExtractedItem, meta: App
     }
     return handleTransaction(ctx, { ...item, kind: "expense", category: item.category ?? "loans" }, meta, rates);
   }
-  const due = nextDue(match, scope.tz);
-  const tx = await recordPayment(ctx.deps.db, scope, match, due.period, {
+  const tx = await recordPayment(ctx.deps.db, scope, match, periodToPay(match, scope.tz), {
     amount: item.amount,
     currency: item.currencyStated ? item.currency : undefined,
     sourceMessageId: meta.sourceMessageId,
     chatId: meta.chatId,
     rates,
   });
-  const text = R.paidText(scope, match.name, tx?.amount ?? null, tx?.currency ?? match.currency);
+  const text = R.paidText(scope, match.name, tx?.amount ?? null, tx?.currency ?? match.currency) + (await loanLineFor(ctx.deps.db, scope, match.id));
   const sent = await ctx.reply(text, replyOpts(meta, tx ? { reply_markup: R.txKeyboard(scope, tx) } : {}));
   if (tx) {
     await updateTransaction(ctx.deps.db, tx.id, { botMessageId: sent.message_id });
     await notifyAlerts(ctx.api, ctx.deps, scope, meta.chatId);
   }
+  await closeIfPaidOff(ctx.api, ctx.deps.db, scope, meta.chatId, match.id);
   return true;
+}
+
+/** A deleted payment of a bill: its month is unpaid again (and its reminders return). */
+export async function reopenPaidMonth(db: Db, scope: Scope, tx: Transaction): Promise<void> {
+  if (!tx.recurringPaymentId || !tx.period) return;
+  const rp = await getRecurring(db, tx.recurringPaymentId);
+  if (rp) await unmarkPaid(db, rp, tx.period, scope.household);
 }
 
 /** Where a correction came from: the chat and, in groups, the user message to answer. */
@@ -904,6 +1053,8 @@ export function correctionOf(changed: ExtractedItem["changed"]): ExtractedItem {
     repeat: null,
     weekdays: null,
     remindDaysBefore: null,
+    debtLeft: null,
+    paymentsLeft: null,
     target: null,
     emoji: null,
     timeSpecified: false,
@@ -918,7 +1069,8 @@ export async function describeWithHistory(db: Db, scope: Scope, target: ReplyTar
     listEdits(db, target.type, target.row.id),
     target.type === "balance" ? explainBalance(db, scope.household, target.row) : null,
   ]);
-  const base = describeTarget(target, scope.tz, trail);
+  const loan = target.type === "recurring" && isLoan(target.row) ? describeLoan(await loadLoan(db, target.row, scope.tz)) : "";
+  const base = describeTarget(target, scope.tz, trail) + loan;
   return edits.length ? `${base}\nEdit history (oldest first):\n${describeEdits(edits)}` : base;
 }
 
@@ -1071,9 +1223,10 @@ async function applyChanges(ctx: BotContext, target: ReplyTarget, item: Extracte
     });
     if (!updated) return null;
     await logEdit(db, hid, "transaction", row.id, diff);
-    const text = R.txText(scope, updated) + (await budgetLineFor(db, scope, updated));
+    const text = R.txText(scope, updated) + (await budgetLineFor(db, scope, updated)) + (await loanLineFor(db, scope, updated.recurringPaymentId));
     await refreshConfirmation(ctx.api, scope, row.botMessageId, text, R.txKeyboard(scope, updated), place);
     await notifyAlerts(ctx.api, ctx.deps, scope, place.chatId);
+    await closeIfPaidOff(ctx.api, db, scope, place.chatId, updated.recurringPaymentId);
     return true;
   }
   if (target.type === "plan") {
@@ -1221,7 +1374,8 @@ async function applyChanges(ctx: BotContext, target: ReplyTarget, item: Extracte
   if (!updated) return null;
   await logEdit(db, hid, "recurring", row.id, diff);
   await ensureRemindersFor(db, updated, scope.household);
-  await refreshConfirmation(ctx.api, scope, row.botMessageId, R.recurringText(scope, updated), R.recurringKeyboard(scope, updated), place);
+  const text = R.recurringText(scope, updated) + (await loanFooterFor(db, scope, updated));
+  await refreshConfirmation(ctx.api, scope, row.botMessageId, text, R.recurringKeyboard(scope, updated), place);
   return true;
 }
 
@@ -1280,6 +1434,7 @@ export async function undoLast(ctx: BotContext, meta?: ApplyMeta): Promise<boole
   let what = "";
   if (last.type === "transaction") {
     await softDeleteTransaction(db, last.row.id);
+    await reopenPaidMonth(db, scope, last.row);
     what = R.txText(scope, last.row);
   } else if (last.type === "reminder") {
     await cancelReminder(db, last.row.id);

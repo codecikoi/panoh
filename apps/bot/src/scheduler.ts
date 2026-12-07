@@ -14,6 +14,7 @@ import {
   listHouseholdsWithAlerts,
   getPlan,
   getRecurring,
+  isLoan,
   listAllActiveRecurring,
   listAllHouseholds,
   listTransactionsForMonth,
@@ -30,6 +31,7 @@ import {
 import { loadScope, scopeFromHousehold, type Deps } from "./bot/context.js";
 import { alertFiredText, alertKeyboard, alertText } from "./bot/render.js";
 import { sendSummary } from "./bot/summary.js";
+import { closeIfPaidOff } from "./bot/actions.js";
 import { isChatGone } from "./bot/telegram.js";
 
 export interface Scheduler {
@@ -110,6 +112,8 @@ export function createScheduler(api: Api, deps: Deps): Scheduler {
       if (!h) continue;
       try {
         await ensureRemindersFor(deps.db, rp, h);
+        // A loan whose term ran out without the last payment marked is over all the same.
+        if (isLoan(rp)) await closeIfPaidOff(api, deps.db, scopeFromHousehold(h), h.telegramChatId, rp.id);
       } catch (err) {
         log.error("recurring scheduling failed", { err, id: rp.id });
       }

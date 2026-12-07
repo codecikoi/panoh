@@ -4,6 +4,7 @@ import {
   currentMonthKey,
   evaluateTrigger,
   extractItems,
+  isLoan,
   listActiveGoals,
   listOpenPlans,
   listRecurring,
@@ -81,7 +82,7 @@ export function registerMessages(bot: Bot<BotContext>): void {
         timezone: scope.tz,
         baseCurrency: scope.currency,
         defaultReminderHour: scope.household.reminderHour,
-        recurringPayments: recurring.map((p) => ({ name: p.name, amount: p.amount, currency: p.currency, dayOfMonth: p.dayOfMonth })),
+        recurringPayments: recurring.map((p) => ({ name: p.name, amount: p.amount, currency: p.currency, dayOfMonth: p.dayOfMonth, loan: isLoan(p) })),
         plans: plans.slice(0, 20).map((p) => ({ name: p.title, amount: p.amount, currency: p.currency, date: p.plannedOn })),
         goals: goals.map((g) => ({ name: g.title, target: g.targetAmount, currency: g.currency })),
         customCategories: [...activeCustomCategories(scope.categories, "expense"), ...activeCustomCategories(scope.categories, "income")].map((c) => ({

@@ -13,6 +13,7 @@ import { loadCategoryLookup } from "./categories.js";
 import { loadBalance } from "./balance.js";
 import { loadMemberNames } from "./households.js";
 import { splitByAuthor } from "./items.js";
+import { loadLoans, type LoansSummary } from "./loans.js";
 
 export interface CategoryStat {
   category: string;
@@ -102,6 +103,11 @@ export interface MonthlySummary {
   balance: BalanceSummary | null;
   /** Who spent and received how much; only members whose name is known, biggest spender first. */
   byPerson: PersonStat[];
+  /**
+   * Loans as they stand now (monthly payment, money left, last month): for the current month and the one just
+   * ended (the summary sent on the 1st), null for older months and when the family has none.
+   */
+  loans: LoansSummary | null;
 }
 
 export interface SummaryInput {
@@ -119,6 +125,7 @@ export interface SummaryInput {
   balance?: BalanceSummary | null;
   /** First names by user id, for the per-person split. */
   members?: ReadonlyMap<number, string>;
+  loans?: LoansSummary | null;
 }
 
 function baseAmount(tx: Transaction, currency: string): number | null {
@@ -272,6 +279,7 @@ export function computeSummary(input: SummaryInput): MonthlySummary {
     customCategories: Object.fromEntries([...(input.categories ?? new Map()).entries()]),
     balance: input.balance ?? null,
     byPerson: buildPersonStats(input.transactions, currency, input.members ?? new Map()),
+    loans: input.loans ?? null,
   };
 }
 
@@ -307,6 +315,7 @@ export async function loadMonthlySummary(db: Db, household: Household, month = c
   ]);
   const isCurrent = month === now.toFormat("yyyy-LL");
   const balanceInfo = isCurrent ? await loadBalance(db, household, rates) : null;
+  const loans = month >= shiftMonthKey(now.toFormat("yyyy-LL"), -1) ? await loadLoans(db, household, rates) : null;
   const summary = computeSummary({
     month,
     currency: household.baseCurrency,
@@ -322,6 +331,7 @@ export async function loadMonthlySummary(db: Db, household: Household, month = c
       ? { current: balanceInfo.current, asOf: balanceInfo.checkpoint.asOf, amount: balanceInfo.checkpoint.amount, currency: balanceInfo.checkpoint.currency }
       : null,
     members,
+    loans: loans?.loans.length ? loans : null,
   });
   summary.outlook = computeOutlook({
     month,

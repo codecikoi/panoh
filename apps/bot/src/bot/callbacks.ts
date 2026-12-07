@@ -18,6 +18,7 @@ import {
   updateGoal,
   currencyName,
   deactivateRecurring,
+  ensureRemindersFor,
   escapeHtml,
   formatDateTime,
   getRates,
@@ -42,12 +43,24 @@ import {
   t,
   toBase,
   updateHousehold,
+  updateRecurring,
   updateReminder,
   updateTransaction,
 } from "@madat/core";
 import type { BotContext } from "./context.js";
 import * as R from "./render.js";
-import { applyCorrection, budgetLineFor, correctionOf, loadTarget, notifyAlerts, payPlan, recordPayment } from "./actions.js";
+import {
+  applyCorrection,
+  budgetLineFor,
+  closeIfPaidOff,
+  correctionOf,
+  loadTarget,
+  loanLineFor,
+  notifyAlerts,
+  payPlan,
+  recordPayment,
+  reopenPaidMonth,
+} from "./actions.js";
 import { sendSummary } from "./summary.js";
 import { remindersMessage } from "./lists.js";
 import { sendReport } from "../report/send.js";
@@ -74,6 +87,7 @@ export function registerCallbacks(bot: Bot<BotContext>): void {
         if (!tx || tx.householdId !== scope.household.id || tx.status === "deleted") return answer(t(scope.locale, "hint.not_found"));
         if (action === "del" || action === "no") {
           await softDeleteTransaction(db, id);
+          await reopenPaidMonth(db, scope, tx);
           await edit(action === "no" ? t(scope.locale, "confirm.not_recorded") : R.deletedText(scope, currentText));
           if (tx.status === "confirmed") await notifyAlerts(ctx.api, ctx.deps, scope, chatId);
           return answer();
@@ -243,12 +257,28 @@ export function registerCallbacks(bot: Bot<BotContext>): void {
           const period = rest[1] && /^\d{4}-\d{2}$/.test(rest[1]) ? rest[1] : DateTime.now().setZone(scope.tz).toFormat("yyyy-LL");
           const { rates } = await getRates(db);
           const tx = await recordPayment(db, scope, rp, period, { chatId, rates });
-          const text = R.paidText(scope, rp.name, tx?.amount ?? null, tx?.currency ?? rp.currency);
+          const text = R.paidText(scope, rp.name, tx?.amount ?? null, tx?.currency ?? rp.currency) + (await loanLineFor(db, scope, rp.id));
           await edit(text, tx ? R.txKeyboard(scope, tx) : undefined);
           if (tx && messageId) await updateTransaction(db, tx.id, { botMessageId: messageId });
           if (tx) await notifyAlerts(ctx.api, ctx.deps, scope, chatId);
+          await closeIfPaidOff(ctx.api, db, scope, chatId, rp.id);
           return answer(t(scope.locale, "confirm.done"));
         }
+        return answer();
+      }
+
+      if (ns === "loan" && action === "open") {
+        // "↩ Still paying" under the paid-off message: the loan is back, and the family says what is left.
+        const rp = await getRecurring(db, Number(rest[0]));
+        if (!rp || rp.householdId !== scope.household.id) return answer(t(scope.locale, "hint.not_found"));
+        if (rp.active) return answer();
+        const reopened = await updateRecurring(db, rp.id, { active: true, endPeriod: null, endSetAt: null, debtLeft: null, debtSetAt: null });
+        if (!reopened) return answer(t(scope.locale, "hint.not_found"));
+        await logEdit(db, scope.household.id, "recurring", rp.id, { before: { endPeriod: rp.endPeriod, debtLeft: rp.debtLeft }, after: { endPeriod: null, debtLeft: null } });
+        await ensureRemindersFor(db, reopened, scope.household);
+        await edit(t(scope.locale, "loan.reopened", { name: escapeHtml(rp.name) }));
+        // Replies to this message now reach the loan ("осталось 2 платежа").
+        if (messageId) await updateRecurring(db, rp.id, { botMessageId: messageId });
         return answer();
       }
 

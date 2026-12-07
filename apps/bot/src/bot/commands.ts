@@ -29,7 +29,7 @@ import type { BotContext } from "./context.js";
 import * as R from "./render.js";
 import { renameAssistant, undoLast } from "./actions.js";
 import { sendSummary } from "./summary.js";
-import { budgetsMessage, goalsMessage, paymentsMessage, plansMessage, recordsMessage, remindersMessage, type ListMessage } from "./lists.js";
+import { budgetsMessage, goalsMessage, loansMessage, paymentsMessage, plansMessage, recordsMessage, remindersMessage, type ListMessage } from "./lists.js";
 import { reportPickerKeyboard, sendReport } from "../report/send.js";
 
 export async function ensureWelcome(ctx: BotContext, force = false): Promise<void> {
@@ -78,7 +78,7 @@ export function registerCommands(bot: Bot<BotContext>): void {
     const scope = ctx.scope;
     const help = t(scope.locale, "help", { prefix: escapeHtml(R.prefixOf(scope)), days: scope.household.remindDaysBefore });
     await ctx.reply(
-      `${help}\n\n${t(scope.locale, "help.planning")}\n\n${t(scope.locale, "help.balance")}\n\n${t(scope.locale, "help.report")}\n\n${t(scope.locale, "help.name")}`,
+      `${help}\n\n${t(scope.locale, "help.loans")}\n\n${t(scope.locale, "help.planning")}\n\n${t(scope.locale, "help.balance")}\n\n${t(scope.locale, "help.report")}\n\n${t(scope.locale, "help.name")}`,
     );
   });
 
@@ -104,6 +104,8 @@ export function registerCommands(bot: Bot<BotContext>): void {
   bot.command("reminders", async (ctx) => sendList(ctx, await remindersMessage(ctx.deps.db, ctx.scope)));
 
   bot.command("payments", async (ctx) => sendList(ctx, await paymentsMessage(ctx.deps.db, ctx.scope)));
+
+  bot.command("loans", async (ctx) => sendList(ctx, await loansMessage(ctx.deps.db, ctx.scope)));
 
   bot.command("report", async (ctx) => {
     const scope = ctx.scope;
@@ -248,6 +250,7 @@ const COMMAND_KEYS: { command: string; key: LocaleKey }[] = [
   { command: "undo", key: "cmd.undo" },
   { command: "reminders", key: "cmd.reminders" },
   { command: "payments", key: "cmd.payments" },
+  { command: "loans", key: "cmd.loans" },
   { command: "plans", key: "cmd.plans" },
   { command: "budgets", key: "cmd.budgets" },
   { command: "goals", key: "cmd.goals" },

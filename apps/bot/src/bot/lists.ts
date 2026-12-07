@@ -8,6 +8,7 @@ import {
   listOpenReminders,
   listRecentTransactions,
   listRecurring,
+  loadLoans,
   loadMonthlySummary,
   monthPeriod,
   nextDue,
@@ -49,6 +50,11 @@ export async function paymentsMessage(db: Db, scope: Scope): Promise<ListMessage
   const list = await listRecurring(db, scope.household.id);
   const rows = list.map((payment) => ({ payment, ...nextDue(payment, scope.tz) }));
   return { text: R.paymentsListText(scope, rows) };
+}
+
+/** Loans and instalment plans: what each costs a month, what is left and when it ends. */
+export async function loansMessage(db: Db, scope: Scope): Promise<ListMessage> {
+  return { text: R.loansListText(scope, await loadLoans(db, scope.household)) };
 }
 
 export async function plansMessage(db: Db, scope: Scope, period?: Period | null): Promise<ListMessage> {
@@ -103,6 +109,8 @@ export async function listMessage(db: Db, scope: Scope, target: ListTarget, peri
       return remindersMessage(db, scope, period);
     case "payments":
       return paymentsMessage(db, scope);
+    case "loans":
+      return loansMessage(db, scope);
     case "plans":
       return plansMessage(db, scope, period);
     case "budgets":
