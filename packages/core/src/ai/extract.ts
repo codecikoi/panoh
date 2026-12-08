@@ -65,21 +65,22 @@ const RawItem = z.object({
   due_at: z.string().nullable(),
   day_of_month: z.number().int().nullable(),
   repeat: z.enum(REPEATS).nullable(),
-  weekdays: z.array(z.number().int()).nullable(),
+  // Empty list / empty string for "none": the API takes at most 16 nullable (union-typed) fields in a schema.
+  weekdays: z.array(z.number().int()),
   remind_days_before: z.number().int().nullable(),
   debt_left: z.number().nullable(),
   payments_left: z.number().int().nullable(),
   loan_total: z.number().nullable(),
   target: z.string().nullable(),
-  emoji: z.string().nullable(),
+  emoji: z.string(),
   add_amount: z.number().nullable(),
-  add_note: z.string().nullable(),
-  remove_item: z.string().nullable(),
+  add_note: z.string(),
+  remove_item: z.string(),
   time_specified: z.boolean(),
   confidence: z.number(),
 });
 
-const RawExtraction = z.object({
+export const RawExtraction = z.object({
   language: z.string(),
   items: z.array(RawItem),
 });
@@ -200,7 +201,7 @@ Return nothing but the structured output.
 - balance_alert: a request to be warned when the money left drops to an amount ("напомни, когда останется 100к", "предупреди, когда на продукты останется 200к", "warn me when 100$ is left"). amount = the threshold; category = null for the money on hand (the default, also after "в бюджете осталось 800к"), a category when it names one category's limit, "total" only when it explicitly names the monthly budget limit. No due_at: it is not a dated reminder.
 - category_create: the user adds a category of their own ("создай категорию Машина", "новая категория доходов Аренда", "add a category Car 🚗", "yangi toifa Mashina"). note = the category name as written (short, first letter capitalised, no emoji inside), target = "expense" or "income" (expense unless the message says it is for income), emoji = the emoji the user gave, or one fitting emoji you pick.
 - category_remove: remove a category the family created ("удали категорию Машина", "remove the Car category"). note = the name.
-- correction: the message replies to a bot confirmation and changes something ("not 150, 115", "category transport", "it was yesterday", "in dollars"). Fill ONLY the changed fields; leave everything else null (note "" if unchanged). Adding to an expense or income record ("добавь ещё 20к виноград", "plus 15k for a taxi", "+5к хлеб", "и ещё молоко 12к") is a correction with add_amount = the amount ADDED (never the new total; amount stays null), add_note = what was added (short, no amount inside) and currency = the currency named for it ("плюс 5 долларов" → "USD"), null when none is named. Removing one position of a record that lists several ("убери виноград", "without the grapes") is a correction with remove_item = that position's note exactly as listed in the context. Changing one position's amount ("виноград не 20, а 25") is remove_item for it plus add_amount/add_note with the new amount.
+- correction: the message replies to a bot confirmation and changes something ("not 150, 115", "category transport", "it was yesterday", "in dollars"). Fill ONLY the changed fields; leave everything else null, "" or [] (note "" if unchanged). Adding to an expense or income record ("добавь ещё 20к виноград", "plus 15k for a taxi", "+5к хлеб", "и ещё молоко 12к") is a correction with add_amount = the amount ADDED (never the new total; amount stays null), add_note = what was added (short, no amount inside) and currency = the currency named for it ("плюс 5 долларов" → "USD"), null when none is named. Removing one position of a record that lists several ("убери виноград", "without the grapes") is a correction with remove_item = that position's note exactly as listed in the context. Changing one position's amount ("виноград не 20, а 25") is remove_item for it plus add_amount/add_note with the new amount.
 - cancel_last: the user wants to remove the last record ("undo", "delete that", "wrong", "отмени", "bekor").
 - summary_request: the user asks for totals / summary / how much was spent (a chat message).
 - report_request: the user asks for a report / PDF / document / file / statement ("отчёт за прошлую неделю", "pdf за сентябрь", "hisobot"). date = first day and date_to = last day of the period (inclusive); a week is Monday–Sunday, "this month" is the whole calendar month. Both null when no period is named.
@@ -220,10 +221,10 @@ Return nothing but the structured output.
 - Weekday names, months and relative words may be in any language.
 - date_to: only for report_request and list_request (the period's last day), and for recurring_payment and loan_update (the last payment of a loan), otherwise null.
 - debt_left, payments_left, loan_total: only for recurring_payment and loan_update, otherwise null.
-- repeat, weekdays: only for a repeating reminder or a correction of one, otherwise null.
+- repeat, weekdays: only for a repeating reminder or a correction of one, otherwise repeat null and weekdays [].
 - date_approximate: true only for planned_expense / goal (or a correction of their date) when no exact day was given; otherwise false.
-- emoji: only for category_create, otherwise null.
-- add_amount, add_note, remove_item: only for a correction, otherwise null.
+- emoji: only for category_create, otherwise "".
+- add_amount, add_note, remove_item: only for a correction, otherwise add_amount null, add_note and remove_item "".
 - note: short (≤ 40 chars), in the message's language, no amount or currency inside, lowercase unless it is a proper name. For recurring payments the note is the bill name ("кредит", "квартира", "internet"); for plans and goals it is what the money is for ("подарок на свадьбу", "отпуск"); for categories it is the category name.
 - category must be one of the lists below, or the KEY of one of the household's own categories listed in the message (return the key as given, e.g. "custom_12"). When a message clearly belongs to one of the household's own categories, prefer it over a built-in one. Loan or mortgage instalments → loans. Taxi, fuel, bus → transport. Cafe, restaurant, delivery → dining. Supermarket, market, food at home → groceries. Pharmacy, doctor → health. Money sent to parents/relatives → family.
 - confidence: 0.9–1 clear and complete; 0.6–0.8 minor ambiguity (e.g. category guessed); ≤ 0.5 missing data or unclear intent.
