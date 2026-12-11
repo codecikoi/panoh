@@ -63,6 +63,19 @@ export interface BalanceSummary {
   currency: string;
 }
 
+/**
+ * The money on hand, what must still be paid this month (bills not marked paid, open plans, savings still missing:
+ * the forecast's "ahead") and what stays after that. Current month only, once the money on hand is known and not
+ * below zero; otherwise the forecast from income already received is shown.
+ */
+export interface AfterRequired {
+  onHand: number;
+  required: number;
+  after: number;
+  /** What stays, spread over the days left in the month; null when nothing stays. */
+  perDay: number | null;
+}
+
 export interface MonthlySummary {
   month: string;
   prevMonth: string;
@@ -108,6 +121,7 @@ export interface MonthlySummary {
    * ended (the summary sent on the 1st), null for older months and when the family has none.
    */
   loans: LoansSummary | null;
+  afterRequired: AfterRequired | null;
 }
 
 export interface SummaryInput {
@@ -280,6 +294,7 @@ export function computeSummary(input: SummaryInput): MonthlySummary {
     balance: input.balance ?? null,
     byPerson: buildPersonStats(input.transactions, currency, input.members ?? new Map()),
     loans: input.loans ?? null,
+    afterRequired: null,
   };
 }
 
@@ -348,5 +363,13 @@ export async function loadMonthlySummary(db: Db, household: Household, month = c
     rates,
     categories,
   });
+  summary.afterRequired = computeAfterRequired(summary.balance, summary.outlook);
   return summary;
+}
+
+export function computeAfterRequired(balance: BalanceSummary | null, outlook: MonthOutlook): AfterRequired | null {
+  const f = outlook.forecast;
+  if (!balance || balance.current === null || balance.current < 0 || !f) return null;
+  const after = roundMoney(balance.current - f.ahead);
+  return { onHand: balance.current, required: f.ahead, after, perDay: after > 0 ? Math.floor(after / f.daysLeft) : null };
 }

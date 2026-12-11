@@ -304,14 +304,39 @@ export function renderReportHtml(view: ReportView): string {
 
   const forecast = data.month?.outlook.forecast;
   const balance = data.month?.balance;
+  const ar = data.month?.afterRequired ?? null;
+  const partsAhead = forecast
+    ? [
+        forecast.payments > 0 ? tr("summary.part_payments", { amount: money(forecast.payments) }) : "",
+        forecast.plans > 0 ? tr("summary.part_plans", { amount: money(forecast.plans) }) : "",
+        forecast.goals > 0 ? tr("summary.part_goals", { amount: money(forecast.goals) }) : "",
+      ].filter(Boolean)
+    : [];
+  if (ar) {
+    // As in the chat: the money on hand, what must still be paid this month, what stays after it.
+    const rows = [`<div><span class="muted">${icon("wallet")}</span> ${plain(tr("balance.today", { amount: money(ar.onHand) }))}</div>`];
+    if (ar.required > 0) {
+      rows.push(
+        `<div><span class="muted">${icon("calendar")}</span> ${plain(tr("balance.mandatory", { amount: money(ar.required) }))}${
+          partsAhead.length ? ` <span class="muted">(${escapeHtml(partsAhead.join(", "))})</span>` : ""
+        }</div>`,
+        ar.after >= 0
+          ? `<div><span class="ok">${icon("check")}</span> ${plain(tr("balance.after", { amount: money(ar.after) }))}${
+              ar.perDay ? tr("summary.forecast_per_day", { amount: money(ar.perDay) }) : ""
+            }</div>`
+          : `<div><span class="warning">${icon("triangle-alert")}</span> ${plain(tr("balance.after_short", { amount: money(-ar.after) }))}</div>`,
+      );
+    }
+    parts.push(`<h2>${escapeHtml(tr("report.month_balance"))}</h2><div class="forecast">${rows.join("")}</div>`);
+  }
   const balanceLine =
     balance && balance.current !== null
       ? `<div><span class="muted">${icon("wallet")}</span> ${plain(tr("summary.balance", { amount: money(balance.current), date: formatDate(balance.asOf, locale) }))}</div>`
       : "";
-  if (balanceLine && !(forecast && forecast.ahead > 0)) {
+  if (!ar && balanceLine && !(forecast && forecast.ahead > 0)) {
     parts.push(`<h2>${escapeHtml(tr("report.month_balance"))}</h2><div class="forecast">${balanceLine}</div>`);
   }
-  if (forecast && forecast.ahead > 0) {
+  if (!ar && forecast && forecast.ahead > 0) {
     const free =
       forecast.free >= 0
         ? `<span class="ok">${icon("check")}</span> ${plain(tr("summary.forecast_free", { amount: money(forecast.free) }))}${
@@ -320,11 +345,6 @@ export function renderReportHtml(view: ReportView): string {
         : `<span class="warning">${icon("triangle-alert")}</span> ${plain(tr("summary.forecast_short", { amount: money(-forecast.free) }))}<div class="muted">${plain(
             tr("summary.forecast_note"),
           )}</div>`;
-    const partsAhead = [
-      forecast.payments > 0 ? tr("summary.part_payments", { amount: money(forecast.payments) }) : "",
-      forecast.plans > 0 ? tr("summary.part_plans", { amount: money(forecast.plans) }) : "",
-      forecast.goals > 0 ? tr("summary.part_goals", { amount: money(forecast.goals) }) : "",
-    ].filter(Boolean);
     parts.push(`<h2>${escapeHtml(tr("report.month_balance"))}</h2><div class="forecast">${balanceLine}<div><span class="muted">${icon("hourglass")}</span> ${plain(
       tr("summary.forecast_ahead", { amount: money(forecast.ahead), parts: partsAhead.join(", ") }),
     )}</div><div>${free}</div></div>`);

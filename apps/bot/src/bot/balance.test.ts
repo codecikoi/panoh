@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_OUTLOOK, type Balance, type BalanceInfo, type Household, type MonthlySummary } from "@madat/core";
+import { DateTime } from "luxon";
+import { EMPTY_OUTLOOK, computeAfterRequired, computeSummary, type Balance, type BalanceInfo, type Household, type MonthlySummary, type Transaction } from "@madat/core";
 import type { Scope } from "./context.js";
-import { balanceAnswerText } from "./render.js";
+import { balanceAnswerText, summaryText } from "./render.js";
 
 const scope: Scope = { household: {} as Household, locale: "ru", tz: "Asia/Tashkent", currency: "UZS", categories: new Map(), names: new Map() };
 const flat = (s: string) => s.replace(/[  ]/g, " ");
@@ -68,5 +69,32 @@ describe("how much is left", () => {
     expect(text).toContain("Пока не знаю, сколько у вас есть");
     expect(text).toContain("✅ Свободно: <b>33 000 000 UZS</b>");
     expect(text).not.toContain("Обязательные");
+  });
+});
+
+describe("the summary's money block", () => {
+  const summary = (current: number | null) => {
+    const tx = { kind: "expense", amount: 50000, currency: "UZS", amountBase: 50000, baseCurrency: "UZS", category: "groceries", note: "", occurredOn: "2026-12-05", items: null, userId: null } as unknown as Transaction;
+    const s = computeSummary({ month: "2026-12", currency: "UZS", now: DateTime.fromISO("2026-12-11T12:00", { zone: "Asia/Tashkent" }), transactions: [tx], prevTransactions: [] });
+    s.outlook = outlook;
+    s.balance = current === null ? null : { current, asOf: "2026-10-30", amount: 100000, currency: "UZS" };
+    s.afterRequired = computeAfterRequired(s.balance, s.outlook);
+    return flat(summaryText(scope, s));
+  };
+
+  it("reads like the answer to how much is left once the money on hand is known", () => {
+    const text = summary(10000000);
+    expect(text).toContain("🧮 Остаток на сегодня: <b>10 000 000 UZS</b>");
+    expect(text).toContain("📌 Обязательные платежи в этом месяце: <b>3 099 000 UZS</b> (платежи 1 199 000 UZS, планы 1 900 000 UZS)");
+    expect(text).toContain("✅ После обязательных платежей останется: <b>6 901 000 UZS</b> · ≈ 345 050 UZS в день до конца месяца");
+    expect(text).not.toContain("Свободно");
+    expect(text).not.toContain("Ещё предстоит");
+    expect(summary(1000000)).toContain("⚠️ На обязательные платежи не хватает: <b>2 099 000 UZS</b>");
+  });
+
+  it("keeps the forecast from income received while the money on hand is unknown", () => {
+    const text = summary(null);
+    expect(text).toContain("Ещё предстоит в этом месяце");
+    expect(text).not.toContain("Остаток на сегодня");
   });
 });

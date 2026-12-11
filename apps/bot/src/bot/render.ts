@@ -670,7 +670,7 @@ export function summaryText(scope: Scope, s: MonthlySummary, insights?: Insights
   if (s.isCurrentMonth && s.daysElapsed >= 3 && s.projected !== null) {
     lines.push(t(L, "summary.avg_day", { avg: money(scope, s.avgPerDay), projected: money(scope, s.projected) }));
   }
-  if (s.balance && s.balance.current !== null) {
+  if (s.balance && s.balance.current !== null && !s.afterRequired) {
     lines.push(t(L, "summary.balance", { amount: money(scope, s.balance.current), date: formatDate(s.balance.asOf, L) }));
   }
   if (s.loans && s.loans.left !== null && s.loans.unknown === 0) {
@@ -679,11 +679,24 @@ export function summaryText(scope: Scope, s: MonthlySummary, insights?: Insights
     lines.push(t(L, "summary.loans_monthly", { monthly: money(scope, s.loans.monthly) }));
   }
   const f = s.outlook.forecast;
-  if (s.isCurrentMonth && f && f.ahead > 0) {
-    const parts: string[] = [];
-    if (f.payments > 0) parts.push(t(L, "summary.part_payments", { amount: money(scope, f.payments) }));
-    if (f.plans > 0) parts.push(t(L, "summary.part_plans", { amount: money(scope, f.plans) }));
-    if (f.goals > 0) parts.push(t(L, "summary.part_goals", { amount: money(scope, f.goals) }));
+  const parts: string[] = [];
+  if (f && f.payments > 0) parts.push(t(L, "summary.part_payments", { amount: money(scope, f.payments) }));
+  if (f && f.plans > 0) parts.push(t(L, "summary.part_plans", { amount: money(scope, f.plans) }));
+  if (f && f.goals > 0) parts.push(t(L, "summary.part_goals", { amount: money(scope, f.goals) }));
+  const ar = s.afterRequired;
+  if (ar) {
+    // As in "how much is left": the money on hand, what must still be paid, what stays (not the month's own income).
+    lines.push("");
+    lines.push(t(L, "balance.today", { amount: money(scope, ar.onHand) }));
+    if (ar.required > 0) {
+      lines.push(t(L, "balance.mandatory", { amount: money(scope, ar.required) }) + (parts.length ? ` (${parts.join(", ")})` : ""));
+      lines.push(
+        ar.after >= 0
+          ? t(L, "balance.after", { amount: money(scope, ar.after) }) + (ar.perDay ? t(L, "summary.forecast_per_day", { amount: money(scope, ar.perDay) }) : "")
+          : t(L, "balance.after_short", { amount: money(scope, -ar.after) }),
+      );
+    }
+  } else if (s.isCurrentMonth && f && f.ahead > 0) {
     lines.push("");
     lines.push(t(L, "summary.forecast_ahead", { amount: money(scope, f.ahead), parts: parts.join(", ") }));
     if (f.free >= 0) {

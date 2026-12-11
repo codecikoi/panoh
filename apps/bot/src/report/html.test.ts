@@ -81,7 +81,7 @@ describe("renderReportHtml", () => {
     };
     const html = renderReportHtml({
       locale: "ru", tz: "UTC", assistantName: "Madat", title: null,
-      data: data({ month: { outlook: EMPTY_OUTLOOK, insights: null, balance: null, loans } }),
+      data: data({ month: { outlook: EMPTY_OUTLOOK, insights: null, balance: null, loans, afterRequired: null } }),
     });
     const flat = html.replace(/[\u00a0\u202f]/g, " ");
     expect(flat).toContain("<h2>Кредиты</h2>");
@@ -91,6 +91,27 @@ describe("renderReportHtml", () => {
     expect(flat).toContain("остаток не указан");
     expect(flat).toContain("осталось выплатить 180 000 000");
     expect(renderReportHtml({ locale: "ru", tz: "UTC", assistantName: "Madat", title: null, data: data() })).not.toContain("<h2>Кредиты</h2>");
+  });
+
+  it("shows the money on hand, the required payments and what stays after them in a monthly report", () => {
+    const forecast = { payments: 1_199_000, plans: 1_900_000, goals: 0, ahead: 3_099_000, free: 33_000_000, daysLeft: 20, perDay: 1_000_000 };
+    const month = {
+      outlook: { ...EMPTY_OUTLOOK, forecast },
+      insights: null,
+      loans: null,
+      balance: { current: 10_000_000, asOf: "2026-10-30", amount: 100_000, currency: "UZS" },
+      afterRequired: { onHand: 10_000_000, required: 3_099_000, after: 6_901_000, perDay: 345_050 },
+    };
+    const flat = renderReportHtml({ locale: "ru", tz: "UTC", assistantName: "Madat", title: null, data: data({ month }) }).replace(/[\u00a0\u202f]/g, " ");
+    expect(flat).toContain("Остаток на сегодня: <b>10 000 000");
+    expect(flat).toContain("Обязательные платежи в этом месяце: <b>3 099 000");
+    expect(flat).toContain("(платежи 1 199 000");
+    expect(flat).toContain("После обязательных платежей останется: <b>6 901 000");
+    expect(flat).toContain("≈ 345 050");
+    expect(flat).not.toContain("Свободно");
+    const short = { ...month, afterRequired: { onHand: 1_000_000, required: 3_099_000, after: -2_099_000, perDay: null } };
+    const shortHtml = renderReportHtml({ locale: "ru", tz: "UTC", assistantName: "Madat", title: null, data: data({ month: short }) }).replace(/[\u00a0\u202f]/g, " ");
+    expect(shortHtml).toContain("На обязательные платежи не хватает: <b>2 099 000");
   });
 
   it("goes right-to-left for Arabic and skips month-only blocks for a week", () => {

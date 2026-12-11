@@ -88,6 +88,9 @@ main { padding: 4px 16px 16px; max-width: 640px; margin: 0 auto; }
 .row.meter .bar { margin: 6px 0 4px; }
 .loans-total .bar { height: 8px; border-radius: 4px; margin: 10px 0 4px; }
 .loans-total + .card, .loans-card { margin-top: 8px; }
+.section-title.split { display: flex; justify-content: space-between; gap: 8px; }
+.section-title.split .num { color: var(--text-2); font-weight: 600; }
+.required + .after-required { margin-top: 8px; }
 .severity { display: inline-flex; align-items: center; gap: 4px; }
 .severity.warning { color: var(--warning-text); }
 .severity.critical { color: var(--error-text); }

@@ -10,6 +10,7 @@ import { tg } from "../telegram";
 import type { Household, SummaryResponse } from "../types";
 import { useApi } from "../useApi";
 import { LoansCard } from "./Loans";
+import { RequiredBlock } from "./Required";
 
 export function MonthScreen({ household, month }: { household: Household; month: string }) {
   const { t, locale } = useI18n();
@@ -65,7 +66,13 @@ export function MonthScreen({ household, month }: { household: Household; month:
           <div className="value num">{formatMoneyCompact(s.income, s.currency, locale)}</div>
           {s.incomeDeltaPct !== null ? <div className="sub">{t("dash.vs_prev_month", { pct: formatPercent(s.incomeDeltaPct, locale) })}</div> : null}
         </div>
-        {f && f.ahead > 0 ? (
+        {s.afterRequired ? (
+          // The money on hand; what must still be paid and what stays follow below, as in the chat.
+          <div className="kpi">
+            <div className="label">{t("dash.on_hand")}</div>
+            <div className="value num">{formatMoneyCompact(s.afterRequired.onHand, s.currency, locale)}</div>
+          </div>
+        ) : f && f.ahead > 0 ? (
           <div className="kpi">
             <div className="label">{f.free >= 0 ? t("dash.free") : t("dash.short")}</div>
             <div className={`value num ${f.free < 0 ? "negative" : ""}`}>{formatMoneyCompact(Math.abs(f.free), s.currency, locale)}</div>
@@ -78,8 +85,9 @@ export function MonthScreen({ household, month }: { household: Household; month:
           </div>
         )}
       </div>
-      {f && f.ahead > 0 && f.free < 0 ? <div className="toast">{t("dash.only_received")}</div> : null}
-      {s.balance && s.balance.current !== null ? (
+      {!s.afterRequired && f && f.ahead > 0 && f.free < 0 ? <div className="toast">{t("dash.only_received")}</div> : null}
+      <RequiredBlock summary={s} />
+      {!s.afterRequired && s.balance && s.balance.current !== null ? (
         <div className="card pad balance">
           <Icon name="wallet" />
           <span>{t("dash.money_left")}</span>
