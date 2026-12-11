@@ -24,6 +24,7 @@ import {
   shiftMonthKey,
   monthPeriod,
   periodKey,
+  roundMoney,
   t,
   endOfMonthISO,
   type AlertEvent,
@@ -1003,26 +1004,64 @@ export function balanceKeyboard(scope: Scope, id: number): InlineKeyboard {
   return new InlineKeyboard().text(t(scope.locale, "btn.delete"), `bal:del:${id}`);
 }
 
-/** "How much is left?": the balance, then the limits asked about (or all of them), then the month forecast. */
+/** What still has to be paid this month: bills not marked paid, open plans (overdue too), the savings still missing for goals. */
+function mandatoryLines(scope: Scope, outlook: MonthlySummary["outlook"], max = 6): { lines: string[]; hint: string | null } {
+  const L = scope.locale;
+  const rows: { date: string; name: string; overdue: boolean; text: string }[] = [];
+  for (const p of outlook.payments) {
+    if (p.amount === null) continue;
+    rows.push({ date: p.date, name: p.name, overdue: p.overdue, text: `💳 ${escapeHtml(p.name)} · ${money(scope, p.amount)} · ${formatDate(p.date, L)}` });
+  }
+  for (const p of outlook.plans) {
+    if (p.amount === null) continue;
+    const amount = money(scope, p.originalAmount, p.currency) + (p.currency !== scope.currency ? ` ≈ ${money(scope, p.amount)}` : "");
+    const when = p.approximate ? "" : ` · ${formatDate(p.date, L)}`;
+    rows.push({ date: p.date, name: p.title, overdue: p.overdue, text: `🗓 ${escapeHtml(p.title)} · ${amount}${when}` });
+  }
+  for (const g of outlook.goals) {
+    if (g.remainingThisMonth <= 0) continue;
+    rows.push({ date: "9999", name: g.title, overdue: false, text: `💰 ${escapeHtml(g.title)} · ${money(scope, g.remainingThisMonth, g.currency)}` });
+  }
+  rows.sort((a, b) => a.date.localeCompare(b.date));
+  const shown = rows.slice(0, max);
+  const lines = shown.map((r) => r.text + (r.overdue ? ` · ${t(L, "balance.overdue")}` : ""));
+  if (rows.length > max) lines.push(t(L, "balance.more", { count: rows.length - max }));
+  const overdue = shown.find((r) => r.overdue);
+  return { lines, hint: overdue ? t(L, "balance.overdue_hint", { name: escapeHtml(overdue.name) }) : null };
+}
+
+/**
+ * "How much is left?": the money on hand today, what still has to be paid this month and what stays after that;
+ * then the limits asked about (or all of them). Without a known balance, the month forecast from income received.
+ */
 export function balanceAnswerText(
   scope: Scope,
-  input: { balance: BalanceInfo | null; budgets: BudgetStat[]; category: string | null; spentInCategory: number | null; forecast: MonthlySummary["outlook"]["forecast"] },
+  input: { balance: BalanceInfo | null; budgets: BudgetStat[]; category: string | null; spentInCategory: number | null; outlook: MonthlySummary["outlook"] },
 ): string {
   const L = scope.locale;
   const lines: string[] = [];
   const onlyCategory = input.category !== null;
+  const f = input.outlook.forecast;
+  const current = input.balance?.current ?? null;
   if (!onlyCategory) {
-    if (input.balance && input.balance.current !== null) {
-      lines.push(
-        input.balance.current < 0
-          ? balanceNegativeText(scope, input.balance, input.balance.current)
-          : t(L, "balance.answer", { amount: money(scope, input.balance.current) }) + balanceTrailLine(scope, balanceBefore(input.balance)),
-      );
+    if (input.balance && current !== null && current < 0) {
+      lines.push(balanceNegativeText(scope, input.balance, current));
+    } else if (input.balance && current !== null) {
+      lines.push(t(L, "balance.today", { amount: money(scope, current) }) + balanceTrailLine(scope, balanceBefore(input.balance)));
+      if (f && f.ahead > 0) {
+        // One line of thought instead of two figures that disagree: on hand, minus what must still be paid, is what stays.
+        const after = roundMoney(current - f.ahead);
+        const due = mandatoryLines(scope, input.outlook);
+        lines.push("", t(L, "balance.mandatory", { amount: money(scope, f.ahead) }), ...due.lines);
+        lines.push(after >= 0 ? t(L, "balance.after", { amount: money(scope, after) }) : t(L, "balance.after_short", { amount: money(scope, -after) }));
+        if (due.hint) lines.push(due.hint);
+      }
     } else {
       lines.push(t(L, "balance.unknown"));
     }
   }
   const shown = onlyCategory ? input.budgets.filter((b) => b.category === input.category) : input.budgets;
+  if (shown.length && lines.length) lines.push("");
   for (const b of shown) {
     lines.push(
       b.remaining >= 0
@@ -1033,9 +1072,8 @@ export function balanceAnswerText(
   if (onlyCategory && !shown.length) {
     lines.push(t(L, "balance.no_limit", { category: catLabel(scope, input.category!), spent: money(scope, input.spentInCategory ?? 0) }));
   }
-  const f = input.forecast;
-  if (!onlyCategory && f) {
-    // A shortage counts only income already received, which reads as alarm before payday: name what is coming instead.
+  if (!onlyCategory && current === null && f) {
+    // Without the money on hand only income already received counts, which reads as alarm before payday: name what is coming instead.
     const upcoming = f.payments + f.plans;
     if (f.free >= 0 && f.ahead > 0) lines.push(t(L, "summary.forecast_free", { amount: money(scope, f.free) }));
     else if (f.free < 0 && upcoming > 0) lines.push("", t(L, "balance.ahead", { amount: money(scope, upcoming) }));

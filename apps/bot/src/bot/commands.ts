@@ -126,7 +126,7 @@ export function registerCommands(bot: Bot<BotContext>): void {
     const scope = ctx.scope;
     const summary = await loadMonthlySummary(ctx.deps.db, scope.household, currentMonthKey(scope.tz));
     const balance = await loadBalance(ctx.deps.db, scope.household);
-    await ctx.reply(R.balanceAnswerText(scope, { balance, budgets: summary.outlook.budgets, category: null, spentInCategory: null, forecast: summary.outlook.forecast }));
+    await ctx.reply(R.balanceAnswerText(scope, { balance, budgets: summary.outlook.budgets, category: null, spentInCategory: null, outlook: summary.outlook }));
   });
 
   bot.command("categories", async (ctx) => {

@@ -438,7 +438,7 @@ async function handleBalanceRequest(ctx: BotContext, item: ExtractedItem, meta: 
   const balance = category === null ? await loadBalance(db, scope.household) : null;
   const spent = category === null ? null : (summary.categories.find((c) => c.category === category)?.amount ?? 0);
   await ctx.reply(
-    R.balanceAnswerText(scope, { balance, budgets: summary.outlook.budgets, category, spentInCategory: spent, forecast: summary.outlook.forecast }),
+    R.balanceAnswerText(scope, { balance, budgets: summary.outlook.budgets, category, spentInCategory: spent, outlook: summary.outlook }),
     replyOpts(meta),
   );
   return true;
