@@ -100,7 +100,12 @@ describe("evaluateTrigger", () => {
     expect(evaluateTrigger({ ...base, text: "сводка @madatbot @nb19_02" }).reason).toBe("mention");
     expect(evaluateTrigger({ ...base, text: "+ @nb19_02 продукты 150к" }).reason).toBe("prefix");
     expect(evaluateTrigger({ ...base, text: "мадат, @nb19_02 заплатила за садик" }).reason).toBe("name");
-    expect(evaluateTrigger({ ...base, text: "@nb19_02 не 150, а 115", isReplyToBot: true }).reason).toBe("reply");
+    expect(evaluateTrigger({ ...base, text: "@nb19_02 не 150, а 115", isReplyToBot: true }).process).toBe(false);
+    expect(evaluateTrigger({ ...base, text: "вот починил @nb19_02 так читабельно?", isReplyToBot: true }).process).toBe(false);
+    expect(evaluateTrigger({ ...base, text: "глянь, так понятнее?", isReplyToBot: true, mentionsOthers: true }).process).toBe(false);
+    expect(evaluateTrigger({ ...base, text: "мадат, @nb19_02 не 150, а 115", isReplyToBot: true }).reason).toBe("name");
+    expect(evaluateTrigger({ ...base, text: "+ @nb19_02 не 150, а 115", isReplyToBot: true }).reason).toBe("prefix");
+    expect(evaluateTrigger({ ...base, text: "@MadatBot @nb19_02 не 150, а 115", isReplyToBot: true }).reason).toBe("mention");
     expect(evaluateTrigger({ ...base, text: "@nb19_02 продукты 150к", isPrivateChat: true }).process).toBe(true);
     expect(evaluateTrigger({ ...base, text: "пиши на zoir@gmail.com, потратил 20к" }).reason).toBe("keyword");
   });

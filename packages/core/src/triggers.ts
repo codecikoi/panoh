@@ -284,15 +284,16 @@ export function evaluateTrigger(input: TriggerInput): TriggerResult {
       return { process: true, reason: "mention", explicit: true, cleaned: text.replace(mention, "").trim() };
     }
   }
-  if (mentionEnabled && input.isReplyToBot) return { process: true, reason: "reply", explicit: true, cleaned: text };
   if (prefix && text.startsWith(prefix) && text.length > prefix.length) {
     return { process: true, reason: "prefix", explicit: true, cleaned: text.slice(prefix.length).trim() };
   }
   if (named !== undefined) return { process: true, reason: "name", explicit: true, cleaned: named };
-  // A message addressed to another person is not for the bot unless it was addressed explicitly above.
+  // A message addressed to another person is not for the bot unless it was addressed explicitly above,
+  // even when it replies to the bot ("@wife, look, is it readable now?" under the bot's message).
   if (input.mentionsOthers || mentionsOtherUser(text, input.botUsername)) {
     return { process: false, reason: "none", explicit: false, cleaned: text };
   }
+  if (mentionEnabled && input.isReplyToBot) return { process: true, reason: "reply", explicit: true, cleaned: text };
   if (config.explicitOnly) return { process: false, reason: "none", explicit: false, cleaned: text };
   if (containsKeyword(text, effectiveKeywords(input.locale, config), input.locale)) {
     return { process: true, reason: "keyword", explicit: false, cleaned: text };
