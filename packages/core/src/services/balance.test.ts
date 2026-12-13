@@ -11,6 +11,12 @@ import { loadMonthlySummary } from "./summary.js";
 
 let handle: DbHandle;
 
+/**
+ * PGlite stamps rows in whole milliseconds, and a balance counts the records made strictly after its checkpoint.
+ * A record created in the same millisecond as the checkpoint would be left out, so wait for the clock to move on.
+ */
+const nextTick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
 beforeAll(async () => {
   handle = await createTestDb();
 });
@@ -33,6 +39,7 @@ describe("balance checkpoints", () => {
     expect(first.previous).toBeNull();
     expect(first.balance.expected).toBeNull();
 
+    await nextTick();
     await add("expense", 150000);
     await add("income", 50000);
     await add("expense", 70000, yesterday); // backfilled past day: not counted
@@ -74,6 +81,7 @@ describe("balance checkpoints", () => {
     expect(await evaluateAlerts(handle.db, household)).toEqual([]);
     await setBalance(handle.db, household, { amount: 300000, currency: "UZS" });
     expect(await evaluateAlerts(handle.db, household)).toEqual([]);
+    await nextTick();
     await add("expense", 250000);
     const fired = await evaluateAlerts(handle.db, household);
     expect(fired).toHaveLength(1);
